@@ -18,11 +18,11 @@ These are at [waself.prs.wiki](https://waself.prs.wiki); `showcase/build.sh` wri
 * **convert.html** converts the binary you drop on it, locally. It also runs programs from conda-forge
   by link: `convert.html#ripgrep --version`.
 * **conda.html** is a terminal where `conda install` fetches ordinary linux-64 packages and runs them:
-  NumPy, SciPy, pandas, R, gcc, ...
+  NumPy, SciPy, pandas, R, gcc, ... Everything but bash is next to it, in `conda/` (`--split`).
 * **ffmpeg/** converts videos with a stock static ffmpeg, including H.265 and AV1. The binary is 80 MB; the
   page fetches the 8 to 10 MB that it uses.
 
-`ffmpeg/` needs a web server (`python3 -m http.server -d demo`).
+`conda.html` and `ffmpeg/` need a web server (`python3 -m http.server -d demo`).
 
 ## Building
 
@@ -82,6 +82,7 @@ line; it relies on the tests below, which compare against native execution.
     tests/floats.py DIR              random floating point
     node tests/far.mjs               programs fetched in parts
     node tests/disk.mjs              saved files, separate machines
+    node tests/split.mjs             pages that fetch files when they are read
 
 ## License
 

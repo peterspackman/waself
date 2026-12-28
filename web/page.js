@@ -21,8 +21,9 @@
   });
   try {
     if (typeof WebAssembly !== 'object' || typeof DecompressionStream !== 'function') throw new Error('this browser is too old');
-    const { parts, translator, small, fetch, keep, build, far, runs } = config;
-    s.start({ start: { parts, translator, small, fetch, keep, build, far, runs, base: location.href.replace(/#.*/, '') }, bytes: await load(config) });
+    const { parts, translator, small, fetch, keep, build, far, apart, runs } = config;
+    if (location.protocol === 'file:' && (far || []).length + (apart || []).length) throw new Error('it needs a web server, for example python3 -m http.server');
+    s.start({ start: { parts, translator, small, fetch, keep, build, far, apart, runs, base: location.href.replace(/#.*/, '') }, bytes: await load(config) });
   } catch (e) {
     s.heard({ failed: e.message });
   }

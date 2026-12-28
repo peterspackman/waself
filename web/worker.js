@@ -186,8 +186,8 @@ function host(post) {
   // Programs that come in parts, shared by all machines, with the translator that knows them.
   let far = null;
   const parts = async () => {
-    const at = name => new URL(name, options.base).href, tr = await loadTranslator(await tools());
-    const load = async name => {
+    const at = name => new URL(name, options.base).href;
+    const load = async (name, quiet) => {
       for (let n = 0; ; n++) {
         try {
           const r = await fetch(at(name));
@@ -197,7 +197,7 @@ function host(post) {
           return b;
         } catch (e) {
           if (n === 2) {
-            post({ notice: `Loading part of the program failed. Try reloading the page. (${e.message})` });
+            if (!quiet) post({ notice: `Loading part of the program failed. Try reloading the page. (${e.message})` });
             throw e;
           }
           await new Promise(r => setTimeout(r, 500 << n));
@@ -205,16 +205,31 @@ function host(post) {
       }
     };
     const now = name => {
-      const r = new XMLHttpRequest();
-      r.open('GET', at(name), false);
-      r.responseType = 'arraybuffer';
-      r.send();
-      if (r.status !== 200) throw new Error(`${at(name)}: ${r.status}`);
-      post({ got: r.response.byteLength, part: name });
-      return new Uint8Array(r.response);
+      for (let n = 0; ; n++) {
+        try {
+          const r = new XMLHttpRequest();
+          r.open('GET', at(name), false);
+          r.responseType = 'arraybuffer';
+          r.send();
+          if (r.status !== 200) throw new Error(`${at(name)}: ${r.status}`);
+          post({ got: r.response.byteLength, part: name });
+          return new Uint8Array(r.response);
+        } catch (e) {
+          if (n < 2) continue;
+          post({ notice: `Loading part of the program failed. Try reloading the page. (${e.message})` });
+          throw e;
+        }
+      }
     };
+    const tr = options.far.length ? await loadTranslator(await tools()) : undefined;
     const l = await Promise.all(options.far.map(a => new Far(a, tr, load, now).start(options.runs)));
-    return { tr, kept: l.map((f, i) => [FAR + i, f]) };
+    // Machines free their translators, so this needs its own.
+    const other = options.apart.length && await loadTranslator(await tools()), whole = options.apart.map(a => new Whole(a, other, load, now));
+    return { tr, whole, kept: [...l, ...whole].map((f, i) => [FAR + i, f]) };
+  };
+  // Fetches what may be used later, one after the other.
+  const ahead = async () => {
+    for (const f of far.whole) await f.ahead();
   };
   const run = disk => {
     saved = 0;
@@ -262,8 +277,11 @@ function host(post) {
             if (disk) visit = 'again';
           } catch { shelf = null; }
         }
-        if (options.far && options.far.length) far = await parts();
+        options.far ||= [];
+        options.apart ||= [];
+        if (options.far.length + options.apart.length) far = await parts();
         post({ ready: true });
+        if (options.apart.length) setTimeout(() => ahead().catch(() => {}), 2000);
         await run(disk && { ...disk, foreign: disk.build !== options.build, later: true });
       } else if (m.again) {
         // Files stay when a program is restarted.
@@ -278,7 +296,7 @@ function host(post) {
         await run(disk);
       } else if (m.runs) {
         // Prefetch for these runs. Failures are retried on demand.
-        if (far) far.kept.forEach(([, f]) => f.ahead(m.runs).catch(() => {}));
+        if (far) far.kept.forEach(([, f]) => f instanceof Far && f.ahead(m.runs).catch(() => {}));
       } else if (m.forget) {
         if (machine) machine.stop();
         await saving;

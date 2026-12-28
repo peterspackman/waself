@@ -1,5 +1,5 @@
 #!/bin/bash
-# build.sh [conda.html]: a page with bash and micromamba. Downloads micromamba to build/. Needs curl and
+# build.sh [conda.html]: a page with bash and micromamba, which needs a web server. Downloads micromamba to build/. Needs curl and
 # `cargo build --release`. ROOT: where to take the system's programs from, instead of /. MORE: more options
 # for the converter.
 set -e
@@ -27,8 +27,10 @@ for l in util.so.1 rt.so.1 dl.so.2 pthread.so.0 resolv.so.2 anl.so.1 m.so.6 mvec
 done
 # Use the index of current packages, as the whole one is too large. micromamba needs 1.5 GB for a
 # moment, so it gets a machine of its own. One malloc arena, since threads take turns.
+mkdir -p "${page%.html}"
+rm -f "${page%.html}"/*-????????
 "$top/target/release/waself" "${args[@]}" -a /usr/lib/locale/C.utf8 \
   -a /etc/ssl/certs/ca-certificates.crt -a "$here/condarc=/root/.condarc" -a "$here/pip.conf=/etc/pip.conf" -a "$here/bashrc=/root/.bashrc" \
   -e MAMBA_ROOT_PREFIX=/opt/conda -e MALLOC_ARENA_MAX=1 -e WASELF_APART=micromamba -e LANG=C.UTF-8 -C /root \
-  --fetch /repodata.json=/current_repodata.json --keep conda --title "conda in a web page" --lazy -q -o "$page" ${ROOT:+--root "$ROOT"} $MORE
+  --fetch /repodata.json=/current_repodata.json --keep conda --title "conda in a web page" --lazy --split -q -o "$page" ${ROOT:+--root "$ROOT"} $MORE
 ls -la "$page"

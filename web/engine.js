@@ -110,6 +110,54 @@ class Kept {
   read(from, n) { return this.bytes.subarray(from, from + n); }
 }
 
+// A file on a server, compressed in pieces: { name, size, piece, packed: sizes }. `tr` is a translator, to
+// unpack with. `load(name)` fetches a file, `now(name)` synchronously.
+class Whole {
+  constructor(about, tr, load, now) {
+    Object.assign(this, about, { tr, load, now, bytes: null });
+    let at = 0;
+    this.starts = this.packed.map(n => (at += n) - n);
+  }
+  // Fetches it before it is needed.
+  async ahead() {
+    if (this.bytes) return;
+    this.coming = true;
+    try {
+      const b = await this.load(this.name, true);
+      this.bytes ||= b;
+    } finally { this.coming = false; }
+  }
+  part(i) {
+    const { recent } = Whole, at = recent.findIndex(r => r.of === this && r.i === i);
+    let r = recent.splice(at, at < 0 ? 0 : 1)[0];
+    if (!r) {
+      // Not the same address as a request that cannot go on while this one waits.
+      this.bytes ||= this.now(this.name + (this.coming ? '?now' : ''));
+      const u = this.tr.call('unpack', [this.bytes.subarray(this.starts[i], this.starts[i] + this.packed[i])]);
+      const b = u && this.tr.bytes(u[0], u[1]);
+      if (!b || b.length !== Math.min(this.piece, this.size - i * this.piece)) throw new Error(`${this.name} is damaged`);
+      r = { of: this, i, b };
+    }
+    recent.unshift(r);
+    recent.length = Math.min(recent.length, 4);
+    return r.b;
+  }
+  into(out, from) {
+    for (let at = 0; at < out.length;) {
+      const i = Math.floor((from + at) / this.piece), b = this.part(i).subarray(from + at - i * this.piece, from + out.length - i * this.piece);
+      out.set(b, at);
+      at += b.length;
+    }
+  }
+  read(from, n) {
+    const out = new Uint8Array(Math.max(0, Math.min(n, this.size - from)));
+    this.into(out, from);
+    return out;
+  }
+}
+// Unpacked pieces, newest first.
+Whole.recent = [];
+
 class Machine {
   // module: WebAssembly.Module. translator(): promise of another. fetch: URL replacements.
   // display(bytes): a frame. write(fd, bytes), exit(status), optionally flush(), and wasi: more WASI
@@ -193,7 +241,7 @@ class Machine {
         if (fd !== 1002) return 8;
         const dv = m.dv, to = dv.getUint32(iov, true), len = dv.getUint32(iov + 4, true), from = Number(at & 0xffffffffn);
         const k = m.kept.get(Number(BigInt.asUintN(32, at >> 32n))), u8 = m.u8.subarray(to, to + len);
-        if (k instanceof Far) k.read(u8, from, n === 2);
+        if (k.into) k.into(u8, from, n === 2);
         else u8.set(k.read(from, len));
         dv.setUint32(out, len, true);
         return 0;
@@ -674,7 +722,7 @@ class Far {
   }
   // Contents of the file. With `code`, absent parts are left out, as the program never reads them: that
   // memory stays untouched.
-  read(out, from, code) {
+  into(out, from, code) {
     const p = this.packs[0], end = from + out.length;
     const u = Far.upper(p, from);
     let i = u && from < p.starts[u - 1] + p.ranges[u - 1][1] ? u - 1 : u;

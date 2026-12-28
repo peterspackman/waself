@@ -116,7 +116,7 @@ const PLACE: &str = "<div id=\"term\"></div>\n<div id=\"bar\"><i></i></div>\n";
 
 /// The page. `plain`: encoding-independent characters only. `small`: `wasm` is input for the translator
 /// instead of a module. `fetch`: URL replacements. `keep`: persist files under that name.
-pub fn page(title: &str, wasm: &[u8], translator: &[u8], plain: bool, small: bool, fetch: &[(String, String)], keep: Option<&str>, far: &[String], front: Option<&str>) -> Result<Vec<u8>, String> {
+pub fn page(title: &str, wasm: &[u8], translator: &[u8], plain: bool, small: bool, fetch: &[(String, String)], keep: Option<&str>, far: &[String], apart: &[String], front: Option<&str>) -> Result<Vec<u8>, String> {
     let (parts, late) = (deflate(wasm), deflate(translator));
     let fetch: Vec<String> = fetch.iter().map(|(a, b)| format!("[{},{}]", json(a), json(b))).collect();
     // Saved files refer to offsets in the module they were saved from.
@@ -124,7 +124,7 @@ pub fn page(title: &str, wasm: &[u8], translator: &[u8], plain: bool, small: boo
         let build = wasm.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3));
         format!("\"keep\":{},\"build\":\"{build:016x}\",", json(k))
     });
-    let config = format!("{{\"title\":{},{keep}\"base64\":{plain},\"small\":{small},\"fetch\":[{}],\"parts\":{},\"translator\":{},\"far\":[{}]}}", json(title), fetch.join(","), sizes(&parts), sizes(&late), far.join(","));
+    let config = format!("{{\"title\":{},{keep}\"base64\":{plain},\"small\":{small},\"fetch\":[{}],\"parts\":{},\"translator\":{},\"far\":[{}],\"apart\":[{}]}}", json(title), fetch.join(","), sizes(&parts), sizes(&late), far.join(","), apart.join(","));
     let (head, tail) = match front {
         None => frame(&text(title), &config, CSS, PLACE, PAGE, plain),
         Some(f) => {

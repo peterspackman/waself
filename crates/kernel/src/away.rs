@@ -7,6 +7,8 @@ use std::rc::{Rc, Weak};
 /// File descriptor known only to our own hosts.
 const STORE: u32 = 1002;
 const LEAST: usize = 1 << 16;
+/// From here on: files that the host has from the start.
+pub const PACKED: u32 = 1 << 31;
 
 pub struct Held(u32);
 static mut ALL: SmallMap<u32, Weak<Held>> = SmallMap::new();

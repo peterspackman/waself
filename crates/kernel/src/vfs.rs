@@ -60,6 +60,14 @@ impl Data {
             }
         }
     }
+    /// Whether it came with the page.
+    pub fn packed(&self) -> bool {
+        match self {
+            Data::Rom { .. } => true,
+            Data::Away(a) => a.id() >= crate::away::PACKED,
+            Data::Ram(_) => false,
+        }
+    }
     /// Identity, not equality.
     pub fn same(&self, o: &Data) -> bool {
         match (self, o) {

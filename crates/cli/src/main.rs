@@ -39,6 +39,8 @@ The first program is the one that starts; the others can be started by it.
       --far PROGRAM    a static program that the page gets in parts, as it runs, from files next to
                        the output
       --ran NAME=FILE  what of it ran once: with that name, the page gets this at once
+      --split          files that the first program doesn't need go into a directory named like the
+                       output, and the page gets them when they are used; needs --lazy
       --avx            offer AVX2 and FMA to programs that ask
       --exact          floating point with rounding modes and exception flags; slower and larger
       --all            also translate library functions that nothing seems to use
@@ -70,12 +72,13 @@ struct Options {
     keep: Option<String>,
     front: Option<String>,
     far: Vec<String>,
+    split: bool,
     runs: Vec<(String, PathBuf)>,
     list: Option<PathBuf>,
 }
 
 fn options(mut a: std::vec::IntoIter<String>) -> Result<Options, String> {
-    let mut o = Options { programs: vec![], out: None, add: vec![], env: vec![], cwd: None, args: vec![], front: None, features: 0, everything: false, small: false, chimera: false, base64: false, quiet: false, names: false, map: false, title: None, fetch: vec![], keep: None, far: vec![], runs: vec![], list: None };
+    let mut o = Options { programs: vec![], out: None, add: vec![], env: vec![], cwd: None, args: vec![], front: None, features: 0, everything: false, small: false, chimera: false, base64: false, quiet: false, names: false, map: false, title: None, fetch: vec![], keep: None, far: vec![], split: false, runs: vec![], list: None };
     while let Some(x) = a.next() {
         let mut value = || a.next().ok_or(format!("{x} needs a value"));
         match &x[..] {
@@ -95,6 +98,7 @@ fn options(mut a: std::vec::IntoIter<String>) -> Result<Options, String> {
                 o.programs.push(v.clone());
                 o.far.push(v);
             }
+            "--split" => o.split = true,
             "--ran" => {
                 let v = value()?;
                 let (a, b) = v.split_once('=').ok_or(format!("--ran {v}: no `=`"))?;
@@ -352,12 +356,16 @@ fn convert(o: &Options) -> Result<(), String> {
     let n: usize = b.files.iter().map(|f| if let Kind::File(d) = &f.kind { d.len() } else { 0 }).sum();
     let name = o.programs[0].rsplit('/').next().unwrap();
     let out = o.out.clone().unwrap_or_else(|| Path::new(name).with_extension(if o.chimera { "html" } else { "wasm" }));
+    let is_html = o.chimera || out.extension().is_some_and(|e| e == "html" || e == "htm");
+    if o.split && (!is_html || o.chimera || o.small || o.features & link::LAZY == 0) {
+        return Err("--split is for pages made with --lazy, without --small or --chimera".into());
+    }
     let mut far = vec![];
     for f in &o.far {
-        far.push(far::split(&mut b, &pack::which(f).ok_or(format!("{f}: no such program"))?, &o.runs, out.parent().unwrap_or(Path::new("")), o.quiet)?);
+        far.push(far::split(&mut b, far.len() as u32, &pack::which(f).ok_or(format!("{f}: no such program"))?, &o.runs, out.parent().unwrap_or(Path::new("")), o.quiet)?);
         b.features |= link::LAZY;
     }
-    let is_html = o.chimera || out.extension().is_some_and(|e| e == "html" || e == "htm");
+    let apart = if o.split { far::apart(&mut b, far.len() as u32, &out.with_extension(""), o.quiet)? } else { vec![] };
     let skip_build = is_html && o.small && !o.map;
     let (wasm, r) = if skip_build { (vec![], link::Report::default()) } else { link::build(KERNEL, &b, &|_, _| {})? };
     let failed = |e: std::io::Error| format!("{}: {e}", out.display());
@@ -365,7 +373,7 @@ fn convert(o: &Options) -> Result<(), String> {
     if is_html {
         let job = if o.small { page::job(KERNEL, &b) } else { wasm };
         let front = o.front.as_ref().map(|f| std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))).transpose()?;
-        let mut p = page::page(o.title.as_deref().unwrap_or(name), &job, TRANSLATOR, o.base64 || o.chimera, o.small, &o.fetch, o.keep.as_deref(), &far, front.as_deref())?;
+        let mut p = page::page(o.title.as_deref().unwrap_or(name), &job, TRANSLATOR, o.base64 || o.chimera, o.small, &o.fetch, o.keep.as_deref(), &far, &apart, front.as_deref())?;
         if o.chimera {
             let prog = pack::which(&o.programs[0]).unwrap();
             let real = pack::real(&prog).unwrap_or(prog);

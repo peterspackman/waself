@@ -160,8 +160,8 @@ impl Loader {
             FILE => {
                 let n = old.filter(|n| matches!(n.kind, Kind::File(_))).unwrap_or_else(|| new(Kind::File(RefCell::new(Data::Ram(vec![])))));
                 let d = self.data(r);
-                if self.foreign && matches!(d, Data::Rom { .. }) {
-                    let there = matches!(&n.kind, Kind::File(d) if matches!(*d.borrow(), Data::Rom { .. })).then_some(n);
+                if self.foreign && d.packed() {
+                    let there = matches!(&n.kind, Kind::File(d) if d.borrow().packed()).then_some(n);
                     self.done.insert(ino, there.clone());
                     return there;
                 }

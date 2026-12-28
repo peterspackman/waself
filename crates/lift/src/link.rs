@@ -11,8 +11,9 @@ use std::collections::BTreeMap;
 
 pub enum Kind {
     File(Vec<u8>),
-    /// Fetched on demand by the host. `end`: of a fixed-address program in memory.
-    Far { len: u32, end: u32 },
+    /// Fetched on demand by the host, which knows it by its place among these, `no`. `end`: of a
+    /// fixed-address program in memory, or 0.
+    Far { no: u32, len: u32, end: u32 },
     Dir,
     Link(Vec<u8>),
 }
@@ -44,7 +45,7 @@ pub struct Bundle {
 pub const LAZY: u32 = 8;
 /// Rounding modes and exceptions work. For run-time translation this is a bit of `gen::HOST`.
 pub const EXACT: u32 = 16;
-/// From here on: files that the host has from the start, in the order of `Bundle::files`.
+/// From here on: files that the host has from the start.
 pub const FAR_FILES: u32 = 1 << 31;
 /// Leaves the lowest addresses to non-PIE programs that turn up later.
 const ROOM: u64 = 96 << 20;
@@ -442,7 +443,7 @@ pub fn check(b: &[u8]) -> Result<(), String> {
 }
 
 /// The first program and its libraries.
-fn first(b: &Bundle) -> HashSet<usize> {
+pub fn first(b: &Bundle) -> HashSet<usize> {
     fn last(p: &[u8]) -> &[u8] {
         p.rsplit(|&c| c == b'/').next().unwrap_or(p)
     }
@@ -689,7 +690,6 @@ pub fn build(kernel: &[u8], b: &Bundle, progress: &(dyn Fn(usize, usize) + Sync)
     word(&mut man, b.features);
     word(&mut man, b.files.len() as u32);
     let mut seen: HashMap<&[u8], u32> = HashMap::default();
-    let mut far = 0;
     for (i, f) in b.files.iter().enumerate() {
         text(&mut man, &f.path);
         let image = images.binary_search_by_key(&i, |x| x.0).ok();
@@ -716,10 +716,9 @@ pub fn build(kernel: &[u8], b: &Bundle, progress: &(dyn Fn(usize, usize) + Sync)
                 word(&mut man, d.len() as u32);
             }
             Kind::Link(t) => text(&mut man, t),
-            Kind::Far { len, .. } => {
-                word(&mut man, FAR_FILES + far);
+            Kind::Far { no, len, .. } => {
+                word(&mut man, FAR_FILES + no);
                 word(&mut man, *len);
-                far += 1;
             }
             Kind::Dir => {}
         }

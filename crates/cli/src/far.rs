@@ -1,7 +1,7 @@
 //! `--far`: writes a program as packs and blocks that a page fetches on demand.
 
 use crate::page::json;
-use waself_lift::far;
+use waself_lift::{elf, far};
 use waself_lift::link::{Bundle, Kind};
 use std::io::Write;
 use std::hash::{Hash, Hasher};
@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 const BLOCK: usize = 128 << 10;
 
-fn lzma(b: &[u8]) -> Vec<u8> {
+pub fn lzma(b: &[u8]) -> Vec<u8> {
     let mut o = lzma_rust2::LzmaOptions::with_preset(9);
     // The page needs this much memory to unpack it. More makes no big difference.
     o.dict_size = (b.len() as u32).next_power_of_two().clamp(1 << 16, 1 << 22);
@@ -21,7 +21,7 @@ fn lzma(b: &[u8]) -> Vec<u8> {
 
 /// Moves the program's contents out of the bundle into files next to the page. Returns their
 /// description as JSON.
-pub fn split(bundle: &mut Bundle, path: &Path, runs: &[(String, PathBuf)], to: &Path, quiet: bool) -> Result<String, String> {
+pub fn split(bundle: &mut Bundle, no: u32, path: &Path, runs: &[(String, PathBuf)], to: &Path, quiet: bool) -> Result<String, String> {
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
     let real = crate::pack::real(path).ok_or(format!("{name}: no such file"))?;
     let item = bundle.files.iter_mut().find(|f| [path, &real].iter().any(|p| p.as_os_str().as_encoded_bytes() == f.path) && matches!(f.kind, Kind::File(_))).ok_or(format!("{name} is not there"))?;
@@ -108,6 +108,63 @@ pub fn split(bundle: &mut Bundle, path: &Path, runs: &[(String, PathBuf)], to: &
         })
         .collect();
     let about = format!("{{\"name\":{},\"size\":{},\"index\":{},\"code\":[{},{}],\"base\":{},\"block\":{BLOCK},\"packs\":[{}]}}", json(&files), b.len(), size(0), first.0, first.1, f.base, packs.join(","));
-    item.kind = Kind::Far { len: b.len() as u32, end: f.end };
+    item.kind = Kind::Far { no, len: b.len() as u32, end: f.end };
     Ok(about)
+}
+
+/// Pieces of a file that can be unpacked on their own.
+const PIECE: usize = 1 << 20;
+
+/// Moves files that the first program doesn't need out of the bundle, into the directory `to`, numbered
+/// from `no`. Returns their descriptions as JSON.
+pub fn apart(bundle: &mut Bundle, mut no: u32, to: &Path, quiet: bool) -> Result<Vec<String>, String> {
+    /// Smaller ones are not worth a request.
+    const LEAST: usize = 64 << 10;
+    // Every program that isn't static opens the locale.
+    const ALWAYS: &[u8] = b"/usr/lib/locale/";
+    let need = waself_lift::link::first(bundle);
+    let files: Vec<_> = bundle.files.iter_mut().enumerate().filter(|(i, f)| !need.contains(i) && !f.path.starts_with(ALWAYS) && matches!(&f.kind, Kind::File(b) if b.len() >= LEAST)).map(|x| x.1).collect();
+    let packed: Vec<Vec<Vec<u8>>> = {
+        let all: Vec<&[u8]> = files.iter().map(|f| if let Kind::File(b) = &f.kind { &b[..] } else { &[] }).collect();
+        let jobs: Vec<&[u8]> = all.iter().flat_map(|b| b.chunks(PIECE)).collect();
+        let (next, done) = (AtomicUsize::new(0), std::sync::Mutex::new(vec![vec![]; jobs.len()]));
+        std::thread::scope(|s| {
+            for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()).min(12) {
+                s.spawn(|| loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(b) = jobs.get(i) else { break };
+                    let v = lzma(b);
+                    done.lock().unwrap()[i] = v;
+                });
+            }
+        });
+        let mut done = done.into_inner().unwrap().into_iter();
+        all.iter().map(|b| done.by_ref().take(b.len().div_ceil(PIECE)).collect()).collect()
+    };
+    let failed = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    std::fs::create_dir_all(to).map_err(|e| failed(to, e))?;
+    let (mut out, mut sum, mut small) = (vec![], 0, 0);
+    for (f, l) in files.into_iter().zip(packed) {
+        let Kind::File(b) = &f.kind else { unreachable!() };
+        // Pages must not get files of another build.
+        let mut hash = std::hash::DefaultHasher::new();
+        l.hash(&mut hash);
+        let own = String::from_utf8_lossy(f.path.rsplit(|&c| c == b'/').next().unwrap()).into_owned();
+        let own: String = own.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
+        let name = format!("{own}-{:08x}", hash.finish() as u32);
+        let p = to.join(&name);
+        std::fs::write(&p, l.concat()).map_err(|e| failed(&p, e))?;
+        let sizes: Vec<String> = l.iter().map(|p| p.len().to_string()).collect();
+        out.push(format!("{{\"name\":{},\"size\":{},\"piece\":{PIECE},\"packed\":[{}]}}", json(&format!("{}/{name}", to.file_name().unwrap().to_string_lossy())), b.len(), sizes.join(",")));
+        sum += b.len();
+        small += l.iter().map(Vec::len).sum::<usize>();
+        // Later programs may not get the address of one that can only be there.
+        let end = elf::header(b).ok().filter(|h| elf::is_elf(b) && !h.pie).map_or(0, |h| h.hi as u32);
+        f.kind = Kind::Far { no, len: b.len() as u32, end };
+        no += 1;
+    }
+    if !quiet {
+        eprintln!("{}: {} files, {:.1} MB, packed {:.1} MB", to.display(), out.len(), sum as f64 / 1e6, small as f64 / 1e6);
+    }
+    Ok(out)
 }
