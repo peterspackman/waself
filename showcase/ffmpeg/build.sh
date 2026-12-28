@@ -2,7 +2,7 @@
 # build.sh [DIRECTORY]: a page that converts videos with ffmpeg, by default in demo/ffmpeg. Needs a web
 # server.
 #
-# FFMPEG=FILE: a static ffmpeg to use, otherwise downloaded to build/. Needs curl, xz, node and `cargo
+# FFMPEG=FILE: a static ffmpeg to use, otherwise the one that static.sh made is downloaded to build/. Needs curl, xz, node and `cargo
 # build --release`.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -11,11 +11,13 @@ out=$(realpath -m "${1:-$top/demo/ffmpeg}")
 c=$top/target/release/waself
 b=$here/build
 mkdir -p "$b/clips" "$b/ran" "$b/plain" "$out"
-ffmpeg=${FFMPEG:-$b/ffmpeg}
+ffmpeg=${FFMPEG:-$b/ffmpeg-7.1.6}
 if [ ! -e "$ffmpeg" ]; then
-  # GPL: whoever distributes the program has to offer its source.
-  "$here/../get.sh" https://johnvansickle.com/ffmpeg/releases/ffmpeg-7.0.2-amd64-static.tar.xz abda8d77ce8309141f83ab8edf0596834087c52467f6badf376a6a2a4c87cf67 "$b/package"
-  tar -xJf "$b/package" -C "$b" --strip-components=1 --no-same-owner
+  # GPL: whoever distributes the program has to offer its source, which is in the same place.
+  "$here/../get.sh" https://github.com/peterspackman/waself/releases/download/ffmpeg-7.1.6/ffmpeg.xz 156612d5bd2e338ed79e39c76f7cb401c11fde2c24ed7264ec48ce9397ed472a "$b/ffmpeg.xz"
+  xz -dc "$b/ffmpeg.xz" > "$b/ffmpeg.new"
+  chmod +x "$b/ffmpeg.new"
+  mv "$b/ffmpeg.new" "$b/ffmpeg-7.1.6"
 fi
 # So that the page has it as /usr/bin/ffmpeg.
 mkdir -p "$b/root/usr/bin"

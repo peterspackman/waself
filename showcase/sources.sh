@@ -28,9 +28,9 @@ h1 { font-size: 24px; } h2 { font-size: 18px; }
 table { border-collapse: collapse; font-size: 14px; } td { padding: 2px 16px 2px 0; overflow-wrap: anywhere; }
 </style>
 <h1>Sources and licenses</h1>
-<p><a href="https://github.com/peterspackman/waself">waself</a> is under the <a href="licenses/waself.txt">MIT license</a>. The pages contain unmodified programs and libraries under their own licenses, together with a WebAssembly translation made by waself.</p>
+<p><a href="https://github.com/peterspackman/waself">waself</a> is under the <a href="licenses/waself.txt">MIT license</a>. The pages contain Linux programs and libraries under their own licenses, together with a WebAssembly translation made by waself.</p>
 <h2>ffmpeg</h2>
-<p>ffmpeg 7.0.2, <a href="https://johnvansickle.com/ffmpeg/">static build by John Van Sickle</a>, <a href="licenses/GPL-3.txt">GPLv3</a>. <a href="https://ffmpeg.org/releases/ffmpeg-7.0.2.tar.xz">ffmpeg source</a>, <a href="licenses/ffmpeg.txt">versions of the included libraries</a>.</p>
+<p>ffmpeg 7.1.6, built from Debian's source as a static Linux program, GPL (<a href="licenses/GPL-2.txt">version 2</a> or <a href="licenses/GPL-3.txt">later</a>). <a href="https://github.com/peterspackman/waself/releases/tag/ffmpeg-7.1.6">Program, source of everything in it, build script and copyright notices</a>.</p>
 <h2>micromamba</h2>
 <p>micromamba 2.10.0 <a href="https://anaconda.org/conda-forge/micromamba">from conda-forge</a>, BSD 3-Clause. <a href="https://github.com/mamba-org/mamba">Source</a>, <a href="https://github.com/conda-forge/micromamba-feedstock">build recipe</a>.</p>
 <h2>Ubuntu packages</h2>
