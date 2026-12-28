@@ -22,6 +22,9 @@ fi
 mkdir -p "$b/root/usr/bin"
 cp "$ffmpeg" "$b/root/usr/bin/ffmpeg"
 
+# The names of the parts differ from build to build.
+rm -f "$out"/ffmpeg[.-]* "$b"/plain/ffmpeg[.-]*
+
 # Records which parts each run uses, with a page that has no profile yet.
 program=/usr/bin/ffmpeg
 $c "$program" --root "$b/root" --far "$program" -C /root -q -o "$b/plain/index.html"

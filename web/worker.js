@@ -197,7 +197,7 @@ function host(post) {
           return b;
         } catch (e) {
           if (n === 2) {
-            post({ notice: `Loading part of the program failed: ${e.message}` });
+            post({ notice: `Loading part of the program failed. Try reloading the page. (${e.message})` });
             throw e;
           }
           await new Promise(r => setTimeout(r, 500 << n));

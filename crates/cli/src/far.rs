@@ -4,6 +4,7 @@ use crate::page::json;
 use waself_lift::far;
 use waself_lift::link::{Bundle, Kind};
 use std::io::Write;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -52,6 +53,11 @@ pub fn split(bundle: &mut Bundle, path: &Path, runs: &[(String, PathBuf)], to: &
     let blocks = b[first.0 as usize..(first.0 + first.1) as usize].chunks(BLOCK);
     parts.extend(blocks.enumerate().map(|(i, c)| (format!("c{i}"), std::borrow::Cow::Borrowed(c))));
 
+    // A page must not get parts of another build.
+    let mut hash = std::hash::DefaultHasher::new();
+    parts.iter().for_each(|p| p.hash(&mut hash));
+    let files = format!("{name}-{:08x}", hash.finish() as u32);
+
     let next = AtomicUsize::new(0);
     let sizes: Vec<AtomicUsize> = parts.iter().map(|_| AtomicUsize::new(0)).collect();
     let failed = std::sync::Mutex::new(None);
@@ -62,7 +68,7 @@ pub fn split(bundle: &mut Bundle, path: &Path, runs: &[(String, PathBuf)], to: &
                 let Some((n, b)) = parts.get(i) else { break };
                 let v = lzma(b);
                 sizes[i].store(v.len(), Ordering::Relaxed);
-                let p = to.join(format!("{name}.{n}"));
+                let p = to.join(format!("{files}.{n}"));
                 if let Err(e) = std::fs::write(&p, v) {
                     *failed.lock().unwrap() = Some(format!("{}: {e}", p.display()));
                 }
@@ -100,7 +106,7 @@ pub fn split(bundle: &mut Bundle, path: &Path, runs: &[(String, PathBuf)], to: &
             format!("{{\"runs\":[{}],\"size\":{},\"ranges\":[{}]}}", r.join(","), size(k + 1), l.join(","))
         })
         .collect();
-    let about = format!("{{\"name\":{},\"size\":{},\"index\":{},\"code\":[{},{}],\"base\":{},\"block\":{BLOCK},\"packs\":[{}]}}", json(&name), b.len(), size(0), first.0, first.1, f.base, packs.join(","));
+    let about = format!("{{\"name\":{},\"size\":{},\"index\":{},\"code\":[{},{}],\"base\":{},\"block\":{BLOCK},\"packs\":[{}]}}", json(&files), b.len(), size(0), first.0, first.1, f.base, packs.join(","));
     item.kind = Kind::Far { len: b.len() as u32, end: f.end };
     Ok(about)
 }
