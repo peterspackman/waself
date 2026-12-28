@@ -1,0 +1,50 @@
+:root { --ink: #d9dce1; --soft: #8b93a1; --line: #2c313b; --leaf: #8fbf6a; --amber: #e0b45c; }
+html, body { overflow: auto; }
+body { color: var(--ink); font: 16px/1.55 system-ui, sans-serif; }
+main { box-sizing: border-box; max-width: 760px; min-height: 100%; margin: auto; padding: 48px 24px; display: flex; flex-direction: column; justify-content: center; gap: 28px; }
+h1 { margin: 0; font: 600 clamp(26px, 5vw, 40px)/1.15 system-ui, sans-serif; letter-spacing: -.02em; text-wrap: balance; }
+p { margin: 0; max-width: 60ch; color: var(--soft); }
+code, .dump, #facts, #samples button { font-family: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; }
+.zone { position: relative; display: grid; gap: 18px; padding: 26px; border: 1px solid var(--line); border-radius: 10px; background: #1a1d24; transition: border-color .15s, background .15s; }
+.over .zone { border-color: var(--leaf); background: #1c231d; }
+.dump { display: grid; grid-template-columns: 1fr auto; gap: 0 24px; font-size: clamp(11px, 2.1vw, 15px); line-height: 1.9; color: var(--soft); }
+#bytes, #chars { display: grid; grid-template-columns: repeat(16, 1fr); }
+#chars { grid-template-columns: repeat(16, 1ch); opacity: .8; }
+.dump span { transition: color .25s; }
+.dump .done { color: var(--leaf); }
+.busy #bytes span:not(.done) { animation: wait 1s infinite alternate; }
+@keyframes wait { to { color: var(--amber); } }
+.line { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+form { display: grid; gap: 12px; }
+.button, button { font: inherit; font-weight: 600; padding: 7px 15px; border: 1px solid var(--line); border-radius: 7px; background: #252a34; color: var(--ink); cursor: pointer; white-space: nowrap; }
+#go { background: var(--leaf); border-color: var(--leaf); color: #10140d; }
+.button:hover, button:hover { filter: brightness(1.12); }
+button:disabled { opacity: .55; cursor: default; }
+.button:focus-within, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+.button input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+#args, #package, #text, select { box-sizing: border-box; padding: 8px 11px; border: 1px solid var(--line); border-radius: 7px; background: #14161b; color: var(--ink); font: 14px/1.4 ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; }
+#args, #package { flex: 1 1 180px; min-width: 0; }
+#text { width: 100%; resize: vertical; }
+select { max-width: 22ch; }
+#label { font: 600 14px/1.4 ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; }
+.input { color: var(--soft); font-size: 14px; }
+#args::placeholder, #package::placeholder, #text::placeholder { color: #737b89; }
+#files { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; max-height: 72px; overflow: auto; }
+#files button { padding: 3px 10px; font-size: 13px; font-weight: 400; }
+#files .main { border-color: var(--leaf); }
+#files small { color: var(--soft); }
+#status { min-height: 1.55em; color: var(--ink); }
+#status.bad { color: var(--amber); }
+#samples button { padding: 4px 11px; font-size: 14px; font-weight: 400; }
+header { display: none; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+#name { font-weight: 600; }
+#facts { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--soft); }
+header button, header .button { padding: 5px 12px; font-size: 14px; }
+header form { gap: 8px; }
+#term, #bar { display: none; }
+body.running { display: flex; flex-direction: column; overflow: hidden; }
+.running main { display: none; }
+.running header { display: grid; }
+.running #term { display: block; position: relative; flex: 1; min-height: 0; }
+@media (max-width: 600px) { #chars, #facts { display: none; } .dump { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .busy #bytes span:not(.done) { animation: none; } .zone, .dump span { transition: none; } }

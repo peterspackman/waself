@@ -1,0 +1,24 @@
+[package]
+name = "waself-web"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "The translator as WebAssembly"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+waself-lift = { path = "../lift" }
+bzip2-rs = "0.1.2"
+ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
+lzma-rust2 = { version = "0.27.0", default-features = false, features = ["std"] }
+
+[profile.release]
+opt-level = "s"
+panic = "abort"
+lto = true
+codegen-units = 1
+strip = true
+
+[workspace]

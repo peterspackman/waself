@@ -1,0 +1,344 @@
+<style>
+:root { color-scheme: dark; --ground: #14161b; --panel: #1a1d24; --ink: #d9dce1; --soft: #98a0ad; --line: #2c313b; --leaf: #8fbf6a; --amber: #e0b45c; --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.55 system-ui, sans-serif; }
+main { max-width: 1040px; margin: auto; padding: clamp(24px, 6vw, 64px) clamp(16px, 4vw, 32px) 80px; display: grid; gap: 28px; }
+h1 { margin: 0; font-weight: 650; font-size: clamp(28px, 5vw, 44px); line-height: 1.12; letter-spacing: -.02em; text-wrap: balance; }
+h2 { margin: 0; font-size: 16px; font-weight: 650; }
+p { margin: 0; max-width: 64ch; color: var(--soft); }
+header { display: grid; gap: 12px; }
+#map { display: grid; gap: 8px; }
+#map canvas { width: 100%; height: 44px; border-radius: 6px; background: #1d2129; display: block; image-rendering: pixelated; }
+#map p { font-size: 14px; font-variant-numeric: tabular-nums; }
+#map b { color: var(--leaf); font-weight: 650; }
+.work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+@media (max-width: 760px) { .work { grid-template-columns: minmax(0, 1fr); } }
+form, #result { display: grid; gap: 22px; min-width: 0; }
+.zone { display: grid; gap: 12px; padding: 22px; border: 1px dashed #465064; border-radius: 10px; background: var(--panel); }
+.over .zone { border-color: var(--leaf); background: #1c231d; }
+.line { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+#about { font-size: 14px; color: var(--soft); overflow-wrap: anywhere; }
+#about b { color: var(--ink); font-weight: 600; }
+fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+legend { padding: 0; margin-bottom: 8px; font-weight: 650; }
+.formats { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; }
+.formats label { position: relative; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer; font-weight: 600; line-height: 1.35; }
+.formats small { display: block; font-weight: 400; font-size: 13px; color: var(--soft); }
+.formats input { position: absolute; opacity: 0; }
+.formats label:hover { border-color: #465064; }
+.formats label:has(:checked) { border-color: var(--leaf); background: #1f281d; }
+.formats label:has(:focus-visible) { outline: 2px solid var(--amber); outline-offset: 2px; }
+.options { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; }
+.options label { display: grid; gap: 5px; font-size: 14px; color: var(--soft); }
+select, input[type=number], textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--ground); color: var(--ink); font: inherit; }
+textarea { display: block; resize: vertical; font: 13px/1.5 var(--mono); overflow-wrap: anywhere; }
+.command { display: grid; gap: 6px; font-size: 14px; color: var(--soft); }
+button, .button { padding: 8px 16px; border: 1px solid var(--line); border-radius: 7px; background: #252a34; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; }
+button:hover, .button:hover { filter: brightness(1.12); }
+button:disabled { opacity: .5; cursor: default; filter: none; }
+.main { background: var(--leaf); border-color: var(--leaf); color: #10140d; }
+:is(button, select, input, textarea, a, summary):focus-visible, .button:focus-within { outline: 2px solid var(--amber); outline-offset: 2px; }
+.button input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+#result { padding: 22px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); align-content: start; }
+#stage:empty { display: none; }
+#stage :is(video, img) { display: block; width: 100%; border-radius: 6px; background: #000; }
+#stage audio { width: 100%; }
+progress { width: 100%; height: 6px; border: 0; border-radius: 3px; background: #2b313c; overflow: hidden; appearance: none; }
+progress::-webkit-progress-bar { background: #2b313c; }
+progress::-webkit-progress-value { background: var(--leaf); transition: width .2s; }
+progress::-moz-progress-bar { background: var(--leaf); }
+#state { color: var(--ink); font-variant-numeric: tabular-nums; }
+#state.bad { color: #f0857d; }
+footer { margin-top: 40px; font-size: 13px; color: var(--soft); }
+footer a { color: inherit; }
+details { font-size: 14px; color: var(--soft); min-width: 0; }
+summary { cursor: pointer; }
+pre { margin: 8px 0 0; max-height: 260px; overflow: auto; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+[hidden] { display: none !important; }
+@media (prefers-reduced-motion: reduce) { progress::-webkit-progress-value { transition: none; } }
+</style>
+<main>
+  <header>
+    <h1>ffmpeg</h1>
+    <p>The static x86-64 Linux build of ffmpeg 7.0.2, translated to WebAssembly in the browser by <a href="https://github.com/peterspackman/waself">waself</a>. Files are processed locally.</p>
+  </header>
+  <div id="map">
+    <canvas width="1200" height="44" role="img" aria-label="Which parts of the program are here"></canvas>
+    <p id="meter">Loading&hellip;</p>
+  </div>
+  <div class="work">
+    <form id="form">
+      <div class="zone">
+        <h2>Input</h2>
+        <div class="line">
+          <label class="button">Choose a file<input type="file" id="file"></label>
+          <button type="button" id="draw">Use a test clip</button>
+        </div>
+        <div id="about" aria-live="polite">Drop a video here, or use a test clip generated by ffmpeg.</div>
+      </div>
+      <fieldset>
+        <legend>Convert to</legend>
+        <div class="formats">
+          <label><input type="radio" name="format" value="av1" checked>AV1<small>libaom, .webm</small></label>
+          <label><input type="radio" name="format" value="h265">H.265<small>x265, .mp4</small></label>
+          <label><input type="radio" name="format" value="h264">H.264<small>x264, .mp4</small></label>
+          <label><input type="radio" name="format" value="vp9">VP9<small>libvpx, .webm</small></label>
+          <label><input type="radio" name="format" value="gif">GIF<small>.gif</small></label>
+          <label><input type="radio" name="format" value="mp3">MP3<small>LAME, audio only</small></label>
+        </div>
+      </fieldset>
+      <div class="options">
+        <label>Height<select id="height"><option value="0">original</option><option value="1080">max 1080</option><option value="720">max 720</option><option value="480" selected>max 480</option><option value="360">max 360</option></select></label>
+        <label>Quality<select id="quality"><option value="0">low</option><option value="1" selected>medium</option><option value="2">high</option></select></label>
+        <label>Effort<select id="effort"><option value="0" selected>low</option><option value="1">high</option></select></label>
+        <label>Start at (s)<input type="number" id="from" min="0" step="any" placeholder="0"></label>
+        <label>Length (s)<input type="number" id="length" min="0" step="any" placeholder="all"></label>
+      </div>
+      <label class="command">Command
+        <textarea id="command" rows="4" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+      </label>
+      <div class="line">
+        <button class="main" id="go" disabled>Convert</button>
+        <button type="button" id="stop" hidden>Stop</button>
+      </div>
+    </form>
+    <section id="result" aria-label="Result">
+      <div id="state" role="status">Starting ffmpeg&hellip;</div>
+      <progress id="progress" max="1" value="0" hidden></progress>
+      <div id="stage"></div>
+      <div class="line" id="offer" hidden><a class="button main" id="save">Save</a><button type="button" id="anyway" hidden>Show anyway</button></div>
+      <details id="more"><summary>ffmpeg log</summary><pre id="log"></pre></details>
+    </section>
+  </div>
+  <footer>Unmodified static build from <a href="https://johnvansickle.com/ffmpeg/">johnvansickle.com</a>, GPLv3. <a href="https://ffmpeg.org/releases/ffmpeg-7.0.2.tar.xz">ffmpeg 7.0.2 source</a>.</footer>
+</main>
+<script>
+// The page around ffmpeg: builds its command line and shows the result.
+(async () => {
+  for (const n of [...document.body.childNodes]) if (n.nodeType !== 1) n.remove();
+  const config = JSON.parse($('config').textContent), MB = n => (n / 1e6).toFixed(1) + ' MB', size = n => n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : MB(n);
+  const say = (s, bad) => { $('state').textContent = s; $('state').classList.toggle('bad', !!bad); };
+
+  const far = config.far[0], g = document.querySelector('#map canvas').getContext('2d'), W = 1200, H = 44;
+  let came = 0;
+  const seen = new Uint32Array(W * H), light = (from, n) => {
+    const a = from / far.size * W * H, b = Math.max(a + 1, (from + n) / far.size * W * H);
+    for (let i = Math.floor(a); i < b && i < W * H; i++) seen[i] = 0xff6abf8f;
+  };
+  const paint = () => {
+    const d = new Uint32Array(W * H);
+    for (let i = 0; i < W * H; i++) d[(i % H) * W + Math.floor(i / H)] = seen[i];
+    g.putImageData(new ImageData(new Uint8ClampedArray(d.buffer), W, H), 0, 0);
+    $('meter').innerHTML = `<b>${MB(came)}</b> fetched. Program size: ${MB(far.size)}. Loaded parts are highlighted.`;
+  };
+  const arrived = m => {
+    came += m.got;
+    const k = m.part.split('.').pop();
+    if (k[0] === 'c') light(far.code[0] + k.slice(1) * far.block, far.block);
+    else if (k !== 'index') {
+      let at = 0;
+      for (const [skip, n] of far.packs[k].ranges) { light(at + skip, n); at += skip + n; }
+    }
+    requestAnimationFrame(paint);
+  };
+
+  // ---- the program: one run at a time
+  let run = null, files = [], waiting = new Map(), ready;
+  const started = new Promise(r => { ready = r; }), decoder = new TextDecoder();
+  const post = machine(m => {
+    if (m.got) arrived(m);
+    else if (m.out) {
+      post({ shown: m.out.length });
+      const s = decoder.decode(m.out, { stream: true }).replace(/\x1b\[[\d;]*m/g, '');
+      if (run) run.said(s);
+    } else if (m.files) files = m.files;
+    else if (m.file) { const w = waiting.get(m.file.name); if (w) w(m.file.data); }
+    else if (m.notice) say(m.notice, true);
+    else if (m.failed) { say('Failed to start: ' + m.failed, true); $('go').disabled = true; }
+    else if ('exit' in m && run) { const r = run; run = null; r.done(m.exit, m.error); }
+  });
+  const options = args => ({ args: ['-hide_banner', ...args], stdin: null, rows: 24, cols: 500 });
+  // Resolves to { status, log }. `heard` gets the progress lines.
+  const ffmpeg = (args, heard = () => {}, first) => new Promise(done => {
+    const lines = [];
+    let rest = '', last = 0;
+    const show = () => { $('log').textContent = '$ ffmpeg ' + args.join(' ') + '\n' + lines.join('\n') + '\n' + rest; $('log').scrollTop = 1e9; };
+    run = {
+      said(s) {
+        const l = (rest + s).split(/\r\n|\n|\r/);
+        rest = l.pop();
+        for (const x of l) {
+          if (/^(frame=|size=).*time=/.test(x)) heard(x);
+          else lines.push(x);
+        }
+        if (/time=\S+.*speed=/.test(rest)) heard(rest);
+        if (performance.now() - last > 200) { last = performance.now(); show(); }
+      },
+      done(status, error) { if (error) lines.push(error); show(); done({ status, log: lines.join('\n') + '\n' + rest }); },
+    };
+    show();
+    if (first) first(options(args));
+    else post({ again: options(args) });
+  });
+  const get = name => new Promise(done => {
+    const f = files.find(f => f.name === name || f.name.endsWith('/' + name));
+    if (!f) return done(null);
+    waiting.set(f.name, d => { waiting.delete(f.name); done(d); });
+    post({ get: f.name });
+  });
+  let turn = Promise.resolve();
+  const next = f => turn = turn.then(f).catch(e => say(String(e && e.message || e), true));
+
+  const quote = a => /[\s"'\[\];]/.test(a) ? `"${a}"` : a;
+  let source = null;
+  const format = () => document.querySelector('[name=format]:checked').value;
+  const ends = { h265: 'mp4', h264: 'mp4', av1: 'webm', vp9: 'webm', gif: 'gif', mp3: 'mp3' };
+  const command = () => {
+    if (!source) return '';
+    const f = format(), q = +$('quality').value, slow = $('effort').value === '1', cap = +$('height').value, from = $('from').value, length = $('length').value;
+    const a = [];
+    if (from && !source.drawn) a.push('-ss', from);
+    if (length || source.drawn) a.push('-t', length || '3');
+    if (source.drawn) a.push('-f', 'lavfi', '-i', 'mandelbrot=s=640x360:r=25', '-f', 'lavfi', ...length ? ['-t', length] : ['-t', '3'], '-i', 'sine=f=220');
+    else a.push('-i', source.name);
+    const { h, w } = source, scale = cap && h > cap ? `scale=-2:${cap}` : h % 2 || w % 2 ? 'scale=trunc(iw/2)*2:trunc(ih/2)*2' : '';
+    const video = [...scale ? ['-vf', scale] : [], '-pix_fmt', 'yuv420p'], aac = ['-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart'], opus = ['-c:a', 'libopus', '-b:a', '96k'];
+    if (f === 'h265') a.push('-c:v', 'libx265', '-preset', slow ? 'medium' : 'ultrafast', '-crf', [32, 28, 23][q], ...video, '-tag:v', 'hvc1', ...aac);
+    if (f === 'h264') a.push('-c:v', 'libx264', '-preset', slow ? 'medium' : 'veryfast', '-crf', [28, 23, 19][q], ...video, ...aac);
+    if (f === 'av1') a.push('-c:v', 'libaom-av1', ...slow ? [] : ['-usage', 'realtime'], '-cpu-used', 8, '-crf', [45, 35, 28][q], '-b:v', 0, ...video, ...opus);
+    if (f === 'vp9') a.push('-c:v', 'libvpx-vp9', '-deadline', slow ? 'good' : 'realtime', '-cpu-used', slow ? 4 : 7, '-crf', [42, 34, 28][q], '-b:v', 0, ...video, ...opus);
+    if (f === 'gif') a.push('-vf', `fps=12,scale=-2:${Math.min(cap || h || 360, h || 360, [240, 360, 480][q])}:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse`, '-an');
+    if (f === 'mp3') a.push('-vn', '-c:a', 'libmp3lame', '-q:a', [6, 3, 0][q]);
+    return a.map(x => quote(String(x))).join(' ') + ' ' + quote(source.name.replace(/\.[^.]*$/, '') + '-' + f + '.' + ends[f]);
+  };
+  // Prefetch for this choice.
+  const ahead = () => started.then(() => post({ runs: [format(), ...source ? [source.drawn ? 'draw' : ['h264', 'hevc', 'vp9', 'vp8', 'av1'].includes(source.codec) ? 'in-' + source.codec : 'in-old'] : []] }));
+  const write = () => { $('command').value = command() && 'ffmpeg ' + command(); };
+  const changed = () => { write(); ahead(); };
+  $('form').addEventListener('input', e => { if (e.target.id !== 'command' && e.target.type !== 'file') changed(); });
+
+  const seconds = s => { const m = /(\d+):(\d+):([\d.]+)/.exec(s || ''); return m ? m[1] * 3600 + m[2] * 60 + +m[3] : 0; };
+  const NAMES = { h264: 'H.264', hevc: 'H.265', vp9: 'VP9', vp8: 'VP8', av1: 'AV1', mpeg4: 'MPEG-4', mpeg2video: 'MPEG-2', mjpeg: 'Motion JPEG', prores: 'ProRes', gif: 'GIF', aac: 'AAC', opus: 'Opus', mp3: 'MP3', vorbis: 'Vorbis' };
+  const take = ([f]) => f && next(async () => {
+    await started;
+    // Avoid names that look like options or need quotes.
+    f.name = f.name.replace(/^-+|[^\w.()+-]+/g, '_') || 'video';
+    say(`Reading ${f.name}\u2026`);
+    const bytes = f.data.length;
+    post({ put: f });
+    const { log } = await ffmpeg(['-i', f.name]);
+    const v = /Stream #.*?Video: (\w+)(.*)/.exec(log), a = /Stream #.*?Audio: (\w+)/.exec(log), at = v && /, (\d{2,5})x(\d{2,5})/.exec(v[2]), fps = v && /([\d.]+) fps/.exec(v[2]);
+    if (!v && !a) return say(`No video or audio found in ${f.name}.`, true);
+    source = { name: f.name, bytes, codec: v ? v[1] : a[1], w: at ? +at[1] : 0, h: at ? +at[2] : 0, length: seconds((/Duration: (\S+?),/.exec(log) || [])[1]) };
+    if (!v) document.querySelector('[value=mp3]').checked = true;
+    const what = [v && (NAMES[v[1]] || v[1]), at && `${at[1]}\u00d7${at[2]}`, fps && `${fps[1]} fps`, a && (NAMES[a[1]] || a[1]), source.length && `${source.length.toFixed(1)} s`, size(bytes)].filter(Boolean).join(', ');
+    $('about').replaceChildren(Object.assign(document.createElement('b'), { textContent: f.name }), ': ' + what);
+    say('Ready to convert.');
+    $('go').disabled = false;
+    changed();
+  });
+  $('file').onchange = async e => { const l = await read(e.target.files); e.target.value = ''; take(l); };
+  dropped(take);
+  $('draw').onclick = () => {
+    source = { drawn: true, name: 'mandelbrot.mp4', w: 640, h: 360, bytes: 0, length: 3 };
+    $('about').textContent = 'Test clip: 3 s, 640\u00d7360, 25 fps, with a tone.';
+    $('go').disabled = false;
+    say('Ready to convert.');
+    changed();
+  };
+
+  let url = null;
+  const show = (data, name, note) => {
+    const end = name.split('.').pop().toLowerCase(), type = { mp4: 'video/mp4', webm: 'video/webm', gif: 'image/gif', mp3: 'audio/mpeg', mkv: 'video/x-matroska', wav: 'audio/wav', png: 'image/png', jpg: 'image/jpeg' }[end] || 'application/octet-stream';
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(new Blob([data], { type }));
+    const el = document.createElement(type.startsWith('video') ? 'video' : type.startsWith('audio') ? 'audio' : 'img');
+    if (type.startsWith('image')) el.alt = 'The result';
+    else Object.assign(el, { controls: true, loop: true, muted: type.startsWith('video'), autoplay: type.startsWith('video'), playsInline: true });
+    el.onerror = () => {
+      if (!el.isConnected) return;
+      el.remove();
+      if (end !== 'mp4' && end !== 'webm' && end !== 'mkv') return;
+      if (note) return say(`${$('state').textContent} The preview cannot be played either.`);
+      say(`${$('state').textContent} This browser cannot play it.`);
+      if (data.length < 8e6 && source.length <= 30) return $('anyway').onclick();
+      $('anyway').hidden = false;
+    };
+    // Some browsers play the sound and leave the picture black.
+    el.onloadedmetadata = () => { if (el.localName === 'video' && !el.videoWidth) el.onerror(); };
+    el.src = url;
+    $('stage').replaceChildren(el);
+    if (note) return;
+    Object.assign($('save'), { href: url, download: name, textContent: `Save ${name}` });
+    $('offer').hidden = false;
+  };
+  const convert = async (args, after) => {
+    const out = args[args.length - 1], given = args.lastIndexOf('-t') >= 0 ? +args[args.lastIndexOf('-t') + 1] : Infinity, all = Math.min(given, source.length || Infinity), began = performance.now();
+    $('go').disabled = $('draw').disabled = true;
+    $('stop').hidden = $('progress').hidden = false;
+    $('progress').value = 0;
+    $('anyway').hidden = true;
+    say('Starting\u2026');
+    const { status, log } = await ffmpeg(['-y', ...args], l => {
+      const at = seconds((/time=(\S+)/.exec(l) || [])[1]), fps = /fps=\s*([\d.]+)/.exec(l), spent = (performance.now() - began) / 1000;
+      if (!at || !isFinite(all)) return say(`${spent.toFixed(0)} s so far${fps ? `, ${fps[1]} fps` : ''}`);
+      const part = Math.min(1, at / all);
+      $('progress').value = part;
+      say(`${Math.round(part * 100)} %${+(fps || [])[1] ? `, ${fps[1]} fps` : ''}${spent > 3 && part > .02 ? `, about ${Math.ceil(spent / part - spent)} s left` : ''}`);
+    });
+    const took = (performance.now() - began) / 1000;
+    $('go').disabled = $('draw').disabled = false;
+    $('stop').hidden = $('progress').hidden = true;
+    const data = status === 0 || /Exiting normally/.test(log) ? await get(out) : null;
+    if (!data || !data.length) {
+      $('more').open = true;
+      return say(status ? `ffmpeg stopped with status ${status}. See the log.` : 'No output file. See the log.', true);
+    }
+    after(data, out, took);
+  };
+  $('form').onsubmit = e => {
+    e.preventDefault();
+    const args = words($('command').value.trim()).map(String);
+    if (args[0] === 'ffmpeg') args.shift();
+    if (!args.length || !source) return;
+    $('stage').replaceChildren();
+    $('offer').hidden = true;
+    $('go').disabled = true;
+    if ($('state').getBoundingClientRect().top > innerHeight - 80) $('result').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    const from = source.bytes;
+    next(() => convert(args, (data, name, took) => {
+      say(`${size(data.length)}${from ? ` from ${size(from)}` : ''}, in ${took.toFixed(1)} s.`);
+      show(data, name);
+      result = name;
+    }));
+  };
+  let result = '';
+  // `q` ends ffmpeg cleanly: the file is valid up to there.
+  $('stop').onclick = () => { post({ input: new TextEncoder().encode('q') }); say('Finishing the file\u2026'); };
+  $('anyway').onclick = () => next(() => {
+    const said = $('state').textContent.replace(/ This browser.*/, '');
+    // Nearly all browsers play one of these.
+    const h264 = document.createElement('video').canPlayType('video/mp4; codecs="avc1.42E01E, mp4a.40.2"');
+    const copy = h264 ? ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', 'shown.mp4'] : ['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '7', '-crf', '30', '-b:v', '0', '-c:a', 'libopus', 'shown.webm'];
+    return convert(['-i', result, ...copy], (data, name) => {
+      say(`${said} This browser cannot play ${NAMES[{ h265: 'hevc' }[format()] || format()] || 'it'}, so the preview is ${h264 ? 'H.264' : 'VP9'}.`);
+      show(data, name, true);
+    });
+  });
+
+  try {
+    if (location.protocol === 'file:') return say('This page needs a web server, for example: python3 -m http.server', true);
+    if (typeof WebAssembly !== 'object' || typeof DecompressionStream !== 'function') throw new Error('this browser is too old');
+    came = performance.getEntriesByType('navigation')[0]?.encodedBodySize || 0;
+    paint();
+    const bytes = await load(config), { parts, translator, small, fetch, build } = config;
+    const { status, log } = await ffmpeg(['-version'], undefined, o => post({ start: { parts, translator, small, fetch, build, far: config.far, runs: ['about'], watchFiles: true, base: location.href.replace(/#.*/, ''), ...o }, bytes }, [bytes.buffer]));
+    if (status) throw new Error('ffmpeg does not start');
+    if (!source) say(`${(/ffmpeg version [\w.]+/.exec(log) || ['ffmpeg'])[0]} is ready.`);
+    ready();
+    ahead();
+  } catch (e) {
+    say('Failed to start: ' + e.message, true);
+  }
+})();
+</script>

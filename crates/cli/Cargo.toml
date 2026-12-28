@@ -1,0 +1,10 @@
+[package]
+name = "waself"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+waself-lift = { path = "../lift" }
+flate2 = "1"
+lzma-rust2 = { version = "0.27.0", default-features = false, features = ["std", "encoder"] }

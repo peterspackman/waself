@@ -1,0 +1,51 @@
+alias ls='ls --color=auto' ll='ls -l --color=auto'
+# micromamba's own script is loaded on first use, for a faster prompt.
+if [ -z "$CONDA_PREFIX" ]; then
+  mkdir -p $MAMBA_ROOT_PREFIX/conda-meta
+  export CONDA_PREFIX=$MAMBA_ROOT_PREFIX CONDA_DEFAULT_ENV=base CONDA_SHLVL=1 PATH=$MAMBA_ROOT_PREFIX/bin:$PATH
+fi
+export POLARS_SKIP_CPU_CHECK=1
+conda() {
+  [ -n "$HOOKED" ] || { eval "$(command micromamba shell hook -s bash)"; HOOKED=1; PS1=$prompt; }
+  micromamba "$@"
+  local status=$?
+  rm -f $MAMBA_ROOT_PREFIX/pkgs/*.conda $MAMBA_ROOT_PREFIX/pkgs/*.tar.bz2
+  PS1=$prompt
+  hash -r
+  return $status
+}
+mamba() { conda "$@"; }
+prompt='\[\e[2m\]${CONDA_DEFAULT_ENV:+($CONDA_DEFAULT_ENV) }\[\e[0;1;32m\]\w\[\e[0m\] \$ '
+PS1=$prompt
+# bash only writes its history on exit.
+PROMPT_COMMAND='history -a'
+forget() { printf '\e]7770;forget\a'; }
+if [ -z "$GREETED" ]; then
+  export GREETED=1
+  b=$'\e[1m' d=$'\e[2m' n=$'\e[0m'
+  case $WASELF_VISIT in
+    first | again) keeps="Files are kept in the browser. ${b}forget${n} deletes them.";;
+    other) keeps="This page is open in another tab: changes here are not saved.";;
+    *) keeps="Files are not saved when the page is closed.";;
+  esac
+fi
+if [ "$WASELF_VISIT" = again ] && [ -n "$b" ] && compgen -G "$MAMBA_ROOT_PREFIX/conda-meta/*.json" > /dev/null; then
+  echo "Restored saved files. ${b}forget${n} deletes them."
+elif [ -n "$b" ]; then
+  cat <<.
+bash and micromamba for x86-64 Linux, translated to WebAssembly.
+conda installs linux-64 packages from conda-forge, which are translated when they run.
+$keeps
+
+Examples:
+  conda install python=3.12 numpy
+  conda install python=3.12 scikit-learn matplotlib-base pandas
+  conda install jq ripgrep
+  conda install r-base
+
+.
+  # Types the first command without Enter.
+  bind '"\e[0n": "conda install python=3.12 numpy"'
+  first() { printf '\e[5n'; PROMPT_COMMAND='history -a'; }
+  PROMPT_COMMAND=first
+fi

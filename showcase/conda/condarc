@@ -1,0 +1,8 @@
+# Programs here speak HTTP, which the page turns into HTTPS.
+channel_alias: http://conda.anaconda.org
+channels: [conda-forge]
+# In pieces it takes hundreds to thousands of requests, and micromamba even more memory.
+use_sharded_repodata: false
+repodata_use_zst: false
+show_banner: false
+always_yes: true

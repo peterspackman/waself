@@ -1,0 +1,6 @@
+target/
+demo/
+/showcase/desktop/build
+/showcase/conda/build
+/showcase/ffmpeg/build
+.cloudflare

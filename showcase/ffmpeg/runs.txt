@@ -1,0 +1,60 @@
+# What the page may ask of ffmpeg, to learn which parts of it are used together. Each line is a run:
+#   NAME: ARGUMENTS
+# Lines with the same name are one. Those that write clips/... come first; others read these.
+
+clip-raw: -f lavfi -i mandelbrot=s=640x360:r=25 -f lavfi -i testsrc2=s=640x360:r=25 -f lavfi -i sine=f=330:r=44100 -filter_complex [0:v]trim=duration=0.6,setpts=PTS-STARTPTS[a];[1:v]trim=duration=0.6,noise=alls=12:allf=t,setpts=PTS-STARTPTS[b];[a][b]concat=n=2:v=1,format=yuv420p[v];[2:a]aformat=channel_layouts=stereo[c] -map [v] -map [c] -t 1.2 -c:v rawvideo -c:a pcm_s16le clips/raw.nut
+
+clip-h264: -i clips/raw.nut -c:v libx264 -preset veryfast -c:a aac clips/h264.mp4
+clip-h264: -i clips/h264.mp4 -c copy clips/h264.mov
+clip-h264: -i clips/h264.mp4 -c copy clips/h264.mkv
+clip-h264: -i clips/raw.nut -c:v libx264 -preset ultrafast -x264-params interlaced=1:cabac=1 -c:a mp2 clips/h264.ts
+clip-hevc: -i clips/raw.nut -c:v libx265 -preset veryfast -tag:v hvc1 -c:a aac clips/hevc.mp4
+clip-hevc10: -i clips/raw.nut -frames:v 12 -c:v libx265 -preset ultrafast -pix_fmt yuv420p10le -tag:v hvc1 -an clips/hevc10.mov
+clip-vp9: -i clips/raw.nut -c:v libvpx-vp9 -deadline realtime -cpu-used 6 -c:a libopus clips/vp9.webm
+clip-vp8: -i clips/raw.nut -c:v libvpx -deadline realtime -cpu-used 6 -c:a libvorbis clips/vp8.webm
+clip-av1: -i clips/raw.nut -c:v libaom-av1 -usage realtime -cpu-used 8 -c:a libopus clips/av1.webm
+clip-old: -i clips/raw.nut -c:v mpeg4 -c:a libmp3lame clips/mpeg4.avi
+clip-old: -i clips/raw.nut -c:v mpeg2video -c:a mp2 clips/mpeg2.mpg
+clip-old: -i clips/raw.nut -c:v mjpeg -c:a pcm_s16le clips/mjpeg.mov
+clip-old: -i clips/raw.nut -frames:v 8 -c:v prores_ks clips/prores.mov
+clip-old: -i clips/raw.nut -vf fps=8,scale=320:-2 -an clips/a.gif
+clip-old: -i clips/raw.nut -vn clips/a.mp3
+clip-old: -i clips/raw.nut -vn clips/a.wav
+clip-old: -i clips/raw.nut -vn clips/a.flac
+clip-old: -i clips/raw.nut -vn -c:a libvorbis clips/a.ogg
+
+about: -version
+about: -i clips/h264.mp4
+draw: -f lavfi -i mandelbrot=s=640x360:r=25 -f lavfi -i sine=f=220 -t 0.4 -c:v rawvideo -c:a pcm_s16le -f null -
+
+# ---- what goes in: the page uses the names of ffmpeg's decoders after `in-`
+in-h264: -i clips/h264.mp4 -vf scale=-2:240 -pix_fmt yuv420p -f null -
+in-h264: -i clips/h264.mov -f null -
+in-h264: -i clips/h264.mkv -f null -
+in-h264: -i clips/h264.ts -f null -
+in-hevc: -i clips/hevc.mp4 -vf scale=-2:240 -pix_fmt yuv420p -f null -
+in-hevc: -i clips/hevc10.mov -vf scale=-2:240 -pix_fmt yuv420p -f null -
+in-vp9: -i clips/vp9.webm -vf scale=-2:240 -pix_fmt yuv420p -f null -
+in-vp8: -i clips/vp8.webm -vf scale=-2:240 -pix_fmt yuv420p -f null -
+in-av1: -i clips/av1.webm -vf scale=-2:240 -pix_fmt yuv420p -f null -
+in-old: -i clips/mpeg4.avi -vf scale=-2:240 -pix_fmt yuv420p -f null -
+in-old: -i clips/mpeg2.mpg -pix_fmt yuv420p -f null -
+in-old: -i clips/mjpeg.mov -pix_fmt yuv420p -f null -
+in-old: -i clips/prores.mov -pix_fmt yuv420p -f null -
+in-old: -i clips/a.gif -pix_fmt yuv420p -f null -
+in-old: -i clips/a.mp3 -f null -
+in-old: -i clips/a.wav -f null -
+in-old: -i clips/a.flac -f null -
+in-old: -i clips/a.ogg -f null -
+
+# ---- what comes out: as the page writes it
+h264: -i clips/raw.nut -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart out.mp4
+h264: -i clips/raw.nut -c:v libx264 -preset medium -crf 28 -pix_fmt yuv420p -vf scale=-2:240 -c:a aac -b:a 128k -movflags +faststart out.mp4
+h265: -i clips/raw.nut -c:v libx265 -preset ultrafast -crf 28 -pix_fmt yuv420p -tag:v hvc1 -c:a aac -b:a 128k -movflags +faststart out.mp4
+h265: -i clips/raw.nut -c:v libx265 -preset medium -crf 24 -pix_fmt yuv420p -vf scale=-2:240 -tag:v hvc1 -c:a aac -b:a 128k -movflags +faststart out.mp4
+av1: -i clips/raw.nut -c:v libaom-av1 -usage realtime -cpu-used 8 -crf 35 -b:v 0 -pix_fmt yuv420p -c:a libopus -b:a 96k out.webm
+av1: -i clips/raw.nut -frames:v 12 -c:v libaom-av1 -cpu-used 8 -crf 30 -b:v 0 -pix_fmt yuv420p -vf scale=-2:240 -c:a libopus -b:a 96k out.webm
+vp9: -i clips/raw.nut -c:v libvpx-vp9 -deadline realtime -cpu-used 7 -crf 34 -b:v 0 -pix_fmt yuv420p -c:a libopus -b:a 96k out.webm
+vp9: -i clips/raw.nut -frames:v 12 -c:v libvpx-vp9 -deadline good -cpu-used 4 -crf 30 -b:v 0 -pix_fmt yuv420p -vf scale=-2:240 -c:a libopus -b:a 96k out.webm
+gif: -i clips/raw.nut -vf fps=12,scale=360:-2:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse -an out.gif
+mp3: -i clips/raw.nut -vn -c:a libmp3lame -q:a 3 out.mp3

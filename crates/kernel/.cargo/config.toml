@@ -1,0 +1,11 @@
+[build]
+target = "wasm32-unknown-unknown"
+
+[target.wasm32-unknown-unknown]
+rustflags = [
+  "-Ctarget-feature=+simd128,+bulk-memory,+sign-ext,+nontrapping-fptoint",
+  "-Clink-arg=-zstack-size=262144",
+  "-Clink-arg=--export-table",
+  "-Clink-arg=--growable-table",
+  "-Clink-arg=--export=__stack_pointer",
+]

@@ -1,0 +1,21 @@
+[package]
+name = "waself-kernel"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "A small Linux in WebAssembly, linked into every converted program"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+
+[profile.release]
+opt-level = "s"
+panic = "abort"
+lto = true
+codegen-units = 1
+debug = false
+strip = "symbols"
+
+[workspace]

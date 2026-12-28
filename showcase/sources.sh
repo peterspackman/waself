@@ -1,0 +1,41 @@
+#!/bin/bash
+# sources.sh LIST...: writes demo/sources.html and demo/licenses/ for the packed files that `--list` names.
+# Needs Debian or Ubuntu.
+cd "$(dirname "$0")/.." || exit
+mkdir -p demo/licenses
+cp LICENSE demo/licenses/waself.txt
+for l in GPL-2 GPL-3 LGPL-2.1 LGPL-3; do cp /usr/share/common-licenses/$l demo/licenses/$l.txt; done
+rows=$(cat "$@" | sort -u | while read -r f; do
+  [[ $f == */* ]] || f=$(command -v "$f")
+  { dpkg -S "$f" || dpkg -S "${f#/usr}"; } 2>/dev/null | head -1 | sed 's/: .*//'
+done | sort -u | while read -r p; do
+  cp "/usr/share/doc/${p%%:*}/copyright" "demo/licenses/${p%%:*}.txt"
+  dpkg-query -W -f='${binary:Package} ${Version} ${source:Package} ${source:Version}\n' "$p"
+done | while read -r p v s sv; do
+  echo "<tr><td>${p%%:*} $v<td><a href=\"https://launchpad.net/ubuntu/+source/$s/$sv\">$s $sv</a><td><a href=\"licenses/${p%%:*}.txt\">copyright</a>"
+done)
+cat > demo/sources.html <<.
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Sources and licenses</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root { color-scheme: light dark; }
+body { max-width: 760px; margin: 48px auto; padding: 0 20px; font: 16px/1.55 system-ui, sans-serif; }
+h1 { font-size: 24px; } h2 { font-size: 18px; }
+table { border-collapse: collapse; font-size: 14px; } td { padding: 2px 16px 2px 0; overflow-wrap: anywhere; }
+</style>
+<h1>Sources and licenses</h1>
+<p><a href="https://github.com/peterspackman/waself">waself</a> is under the <a href="licenses/waself.txt">MIT license</a>. The pages contain unmodified programs and libraries under their own licenses, together with a WebAssembly translation made by waself.</p>
+<h2>ffmpeg</h2>
+<p>ffmpeg 7.0.2, <a href="https://johnvansickle.com/ffmpeg/">static build by John Van Sickle</a>, <a href="licenses/GPL-3.txt">GPLv3</a>. <a href="https://ffmpeg.org/releases/ffmpeg-7.0.2.tar.xz">ffmpeg source</a>, <a href="licenses/ffmpeg.txt">versions of the included libraries</a>.</p>
+<h2>micromamba</h2>
+<p>micromamba 2.10.0 <a href="https://anaconda.org/conda-forge/micromamba">from conda-forge</a>, BSD 3-Clause. <a href="https://github.com/mamba-org/mamba">Source</a>, <a href="https://github.com/conda-forge/micromamba-feedstock">build recipe</a>.</p>
+<h2>Ubuntu packages</h2>
+<p>License texts: <a href="licenses/GPL-2.txt">GPL-2</a>, <a href="licenses/GPL-3.txt">GPL-3</a>, <a href="licenses/LGPL-2.1.txt">LGPL-2.1</a>, <a href="licenses/LGPL-3.txt">LGPL-3</a>.</p>
+<table>
+$rows
+</table>
+</html>
+.

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>waself</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Translates x86-64 Linux binaries to WebAssembly.">
+<style>
+:root { color-scheme: light dark; }
+body { max-width: 640px; margin: 48px auto; padding: 0 20px; font: 16px/1.55 system-ui, sans-serif; }
+h1 { font-size: 24px; }
+dt { font-weight: 600; margin-top: 16px; }
+dd { margin: 0; }
+</style>
+<h1>waself</h1>
+<p>Translates x86-64 Linux binaries to WebAssembly and runs them with a small Linux-compatible kernel. <a href="https://github.com/peterspackman/waself">Source and documentation</a></p>
+<dl>
+<dt><a href="convert.html">Convert a binary</a></dt>
+<dd>Translates and runs a Linux executable from your computer. Also runs conda-forge packages, for example <a href="convert.html#jq --help">jq</a> or <a href="convert.html#ripgrep --version">ripgrep</a>. 10 MB.</dd>
+<dt><a href="conda.html">conda</a></dt>
+<dd>A bash terminal with micromamba, which installs linux-64 packages from conda-forge. 25 MB.</dd>
+<dt><a href="ffmpeg/">ffmpeg</a></dt>
+<dd>Video conversion with a static Linux build of ffmpeg. Loads 8 to 10 MB of the 80 MB binary.</dd>
+</dl>
+<p>Tested in Chromium. <a href="sources.html">Sources and licenses of the included programs</a></p>
+</html>

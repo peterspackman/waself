@@ -1,0 +1,19 @@
+<header><div class="line"><span id="name"></span><span id="facts"></span><button type="button" id="page" title="An HTML file that is also a Linux executable">Save as page</button><button type="button" id="wasm">Save .wasm</button><button type="button" id="again">Another program</button></div></header>
+<main>
+<h1>waself</h1>
+<p>Drop an x86-64 Linux executable here. It is translated to WebAssembly and run locally. &ldquo;Save as page&rdquo; writes an HTML file that also runs natively on Linux.</p>
+<div class="zone">
+<div class="dump" aria-hidden="true"><div id="bytes"></div><div id="chars"></div></div>
+<form id="form">
+<div class="line"><label id="label" for="args">$</label><input id="args" placeholder="arguments" aria-label="Arguments" spellcheck="false" autocapitalize="off" autocomplete="off"><label class="input">Input from <select id="from" aria-label="Standard input"></select></label><button id="go">Run</button></div>
+<textarea id="text" rows="4" placeholder="Standard input" aria-label="Standard input" spellcheck="false" hidden></textarea>
+<div class="line"><label class="button">Add files<input type="file" id="pick" multiple></label><div id="files"></div></div>
+</form>
+<div id="status" role="status"></div>
+</div>
+<form id="get" class="line"><label for="package">From conda-forge:</label><input id="package" placeholder="ripgrep" aria-label="Package and arguments" spellcheck="false" autocapitalize="off" autocomplete="off"><button>Run</button></form>
+<div id="try" class="line"><p>Samples:</p><div id="samples" class="line"></div></div>
+<p>Works for static programs and those that use common libraries. Output files can be saved. Adding <code>#jq --help</code> to the address runs a conda-forge package. <a href="https://github.com/peterspackman/waself">Source</a></p>
+</main>
+<div id="term"></div>
+<div id="bar"><i></i></div>
