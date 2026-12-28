@@ -43,6 +43,7 @@ The first program is the one that starts; the others can be started by it.
       --exact          floating point with rounding modes and exception flags; slower and larger
       --all            also translate library functions that nothing seems to use
       --names          keep function names, for stack traces
+      --root DIR       take /usr, /etc, /bin and /lib from DIR
       --list FILE      write the names of all packed files to FILE
       --map            print where files are loaded
       --trace          print system calls
@@ -120,6 +121,10 @@ fn options(mut a: std::vec::IntoIter<String>) -> Result<Options, String> {
             "--habits" => {
                 waself_lift::gen::HOST.fetch_or(value()?.parse().map_err(|_| "--habits takes a number")?, std::sync::atomic::Ordering::Relaxed);
             }
+            "--root" => {
+                let d = std::fs::canonicalize(value()?).map_err(|e| format!("--root: {e}"))?;
+                let _ = pack::ROOT.set(d);
+            }
             "--list" => o.list = Some(value()?.into()),
             "--map" => o.map = true,
             "--names" => o.names = true,
@@ -138,7 +143,7 @@ fn options(mut a: std::vec::IntoIter<String>) -> Result<Options, String> {
 }
 
 fn run(mut args: Vec<String>) -> Result<i32, String> {
-    let takes = ["-a", "--add", "-e", "--env", "-C", "--cwd", "-p", "--program", "--title", "--fetch", "--keep", "--far", "--ran", "--habits", "--front", "--list"];
+    let takes = ["-a", "--add", "-e", "--env", "-C", "--cwd", "-p", "--program", "--title", "--fetch", "--keep", "--far", "--ran", "--habits", "--front", "--list", "--root"];
     let mut n = 0;
     while n < args.len() && args[n].starts_with('-') {
         n += if takes.contains(&&args[n][..]) { 2 } else { 1 };
@@ -146,12 +151,12 @@ fn run(mut args: Vec<String>) -> Result<i32, String> {
     if n >= args.len() {
         return Err("run what?".into());
     }
+    let js = pack::which("node").ok_or("this needs node")?;
     let rest = args.split_off(n + 1);
     let program = args.pop().unwrap();
     args.insert(0, program);
     let mut o = options(args.into_iter())?;
     o.quiet = true;
-    let js = pack::which("node").ok_or("this needs node")?;
     let dir = std::env::temp_dir().join(format!("waself-{}", std::process::id()));
     let put = |n: &str, d: &[u8]| {
         let p = dir.join(n);
@@ -212,13 +217,13 @@ fn site(args: Vec<String>) -> Result<(), String> {
     let mut samples = vec![];
     for n in o.programs.iter().filter(|n| *n != "-") {
         let f = pack::which(n).ok_or(format!("{n}: no such program"))?;
-        let d = std::fs::read(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+        let d = std::fs::read(pack::host(&f)).map_err(|e| format!("{}: {e}", f.display()))?;
         samples.push(link::Item { path: f.file_name().unwrap().to_string_lossy().into_owned().into_bytes(), mode: 0o755, mtime: 0, kind: Kind::File(d) });
     }
     p.same(Path::new("/lib64/ld-linux-x86-64.so.2"))?;
     for l in COMMON {
         let f = Path::new("/usr/lib/x86_64-linux-gnu").join(l);
-        if f.exists() {
+        if pack::host(&f).exists() {
             p.same(&f)?;
         }
     }
@@ -246,7 +251,7 @@ fn list(o: &Options, p: &Pack, more: &[link::Item]) -> Result<(), String> {
 
 fn system(p: &mut Pack) -> Result<(), String> {
     for d in ["/bin", "/sbin", "/lib", "/lib64"] {
-        if Path::new(d).is_symlink() {
+        if pack::host(Path::new(d)).is_symlink() {
             p.same(Path::new(d))?;
         }
     }
@@ -292,7 +297,7 @@ fn collect(o: &Options) -> Result<Bundle, String> {
         let (from, to) = a.split_once('=').unwrap_or((a, a));
         let abs = std::path::absolute(from).map_err(|e| e.to_string())?;
         if from == to {
-            if abs.is_dir() {
+            if pack::host(&abs).is_dir() {
                 p.tree(&abs, &["__pycache__"])?;
             } else {
                 p.same(&abs)?;
@@ -301,7 +306,7 @@ fn collect(o: &Options) -> Result<Bundle, String> {
         }
         p.at(&abs, &std::path::absolute(to).map_err(|e| e.to_string())?)?;
     }
-    if Path::new("/usr/lib/locale/C.utf8").is_dir() && p.has_dynamic() {
+    if pack::host(Path::new("/usr/lib/locale/C.utf8")).is_dir() && p.has_dynamic() {
         p.at(Path::new("/usr/lib/locale/C.utf8"), Path::new("/usr/lib/locale/C.utf8"))?;
     }
     let mut lost = p.libraries()?;
@@ -363,14 +368,14 @@ fn convert(o: &Options) -> Result<(), String> {
         let mut p = page::page(o.title.as_deref().unwrap_or(name), &job, TRANSLATOR, o.base64 || o.chimera, o.small, &o.fetch, o.keep.as_deref(), &far, front.as_deref())?;
         if o.chimera {
             let prog = pack::which(&o.programs[0]).unwrap();
-            let real = prog.canonicalize().unwrap_or(prog);
+            let real = pack::real(&prog).unwrap_or(prog);
             let cached = b.files.iter().find_map(|f| match &f.kind {
                 Kind::File(d) if f.path == real.as_os_str().as_encoded_bytes() || f.path == b.program => Some(d.as_slice()),
                 _ => None,
             });
             p = match cached {
                 Some(elf) => page::chimera(elf, &p)?,
-                None => page::chimera(&std::fs::read(&real).map_err(|e| format!("{}: {e}", o.programs[0]))?, &p)?,
+                None => page::chimera(&std::fs::read(pack::host(&real)).map_err(|e| format!("{}: {e}", o.programs[0]))?, &p)?,
             };
         }
         size = p.len();

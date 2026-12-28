@@ -21,7 +21,7 @@ fn lzma(b: &[u8]) -> Vec<u8> {
 /// description as JSON.
 pub fn split(bundle: &mut Bundle, path: &Path, runs: &[(String, PathBuf)], to: &Path, quiet: bool) -> Result<String, String> {
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
-    let real = path.canonicalize().map_err(|e| e.to_string())?;
+    let real = crate::pack::real(path).ok_or(format!("{name}: no such file"))?;
     let item = bundle.files.iter_mut().find(|f| [path, &real].iter().any(|p| p.as_os_str().as_encoded_bytes() == f.path) && matches!(f.kind, Kind::File(_))).ok_or(format!("{name} is not there"))?;
     let Kind::File(b) = &item.kind else { unreachable!() };
     let mut ran = vec![];

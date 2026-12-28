@@ -15,6 +15,26 @@ pub struct Pack {
     loaded: HashSet<PathBuf>,
 }
 
+pub static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Where to read `p`: with `--root`, system directories are those in ROOT.
+pub fn host(p: &Path) -> PathBuf {
+    let system = |r: &Path| ["usr", "etc", "bin", "sbin", "lib", "lib64"].iter().any(|d| r.starts_with(d));
+    match (ROOT.get(), p.strip_prefix("/")) {
+        (Some(root), Ok(r)) if system(r) => root.join(r),
+        _ => p.into(),
+    }
+}
+
+/// `p` without symlinks.
+pub fn real(p: &Path) -> Option<PathBuf> {
+    let r = host(p).canonicalize().ok()?;
+    match ROOT.get().and_then(|root| r.strip_prefix(root).ok()) {
+        Some(r) => Some(Path::new("/").join(r)),
+        None => Some(r),
+    }
+}
+
 fn key(p: &Path) -> Vec<u8> {
     p.as_os_str().as_encoded_bytes().to_vec()
 }
@@ -45,20 +65,20 @@ impl Pack {
                 Some(Component::CurDir) | None => {}
                 _ => {
                     at.push(&c);
-                    let m = std::fs::symlink_metadata(&at).map_err(|e| format!("{}: {e}", at.display()))?;
+                    let m = std::fs::symlink_metadata(host(&at)).map_err(|e| format!("{}: {e}", at.display()))?;
                     if m.is_symlink() {
                         hops += 1;
                         if hops > 40 {
                             return Err(format!("{}: too many links", p.display()));
                         }
-                        let t = std::fs::read_link(&at).map_err(|e| e.to_string())?;
+                        let t = std::fs::read_link(host(&at)).map_err(|e| e.to_string())?;
                         self.item(&at, 0o777, m.mtime(), Kind::Link(key(&t)));
                         at.pop();
                         todo.extend(t.components().rev().map(|c| PathBuf::from(c.as_os_str())));
                     } else if m.is_dir() {
                         self.item(&at, m.permissions().mode(), m.mtime(), Kind::Dir);
                     } else if !self.files.contains_key(&key(&at)) {
-                        let d = std::fs::read(&at).map_err(|e| format!("{}: {e}", at.display()))?;
+                        let d = std::fs::read(host(&at)).map_err(|e| format!("{}: {e}", at.display()))?;
                         self.item(&at, m.permissions().mode(), m.mtime(), Kind::File(d));
                     }
                 }
@@ -78,14 +98,15 @@ impl Pack {
     }
 
     pub fn copy(&mut self, from: &Path, to: &Path, without: &[&str]) -> Result<(), String> {
-        let m = std::fs::symlink_metadata(from).map_err(|e| format!("{}: {e}", from.display()))?;
+        let read = host(from);
+        let m = std::fs::symlink_metadata(&read).map_err(|e| format!("{}: {e}", from.display()))?;
         let mode = m.permissions().mode();
         if m.is_symlink() {
-            let t = std::fs::read_link(from).map_err(|e| e.to_string())?;
+            let t = std::fs::read_link(&read).map_err(|e| e.to_string())?;
             self.item(to, 0o777, m.mtime(), Kind::Link(key(&t)));
         } else if m.is_dir() {
             self.item(to, mode, m.mtime(), Kind::Dir);
-            let mut l: Vec<_> = std::fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?.flatten().map(|e| e.file_name()).collect();
+            let mut l: Vec<_> = std::fs::read_dir(&read).map_err(|e| format!("{}: {e}", from.display()))?.flatten().map(|e| e.file_name()).collect();
             l.sort();
             for n in l {
                 let s = n.to_string_lossy();
@@ -94,7 +115,7 @@ impl Pack {
                 }
             }
         } else if m.is_file() {
-            let d = std::fs::read(from).map_err(|e| format!("{}: {e}", from.display()))?;
+            let d = std::fs::read(&read).map_err(|e| format!("{}: {e}", from.display()))?;
             self.item(to, mode, m.mtime(), Kind::File(d));
         }
         Ok(())
@@ -174,7 +195,7 @@ impl Pack {
 }
 
 fn is_elf_file(p: &Path) -> bool {
-    let Ok(mut f) = std::fs::File::open(p) else { return false };
+    let Ok(mut f) = std::fs::File::open(host(p)) else { return false };
     let Ok(m) = f.metadata() else { return false };
     if !m.is_file() || m.len() <= 64 {
         return false;
@@ -186,12 +207,12 @@ fn is_elf_file(p: &Path) -> bool {
 /// The directories named in `ld.so.conf` and the files it includes.
 fn configured(p: &Path) -> Vec<PathBuf> {
     let mut out = vec![];
-    for l in std::fs::read_to_string(p).unwrap_or_default().lines() {
+    for l in std::fs::read_to_string(host(p)).unwrap_or_default().lines() {
         let l = l.split('#').next().unwrap().trim();
         if let Some(g) = l.strip_prefix("include ") {
             // Only handles the form `/etc/ld.so.conf.d/*.conf`.
             let d = Path::new(g.trim()).parent().unwrap_or(Path::new("/"));
-            let mut v: Vec<_> = std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect();
+            let mut v: Vec<_> = std::fs::read_dir(host(d)).into_iter().flatten().flatten().map(|e| d.join(e.file_name())).collect();
             v.sort();
             v.iter().filter(|f| f.extension().is_some_and(|e| e == "conf")).for_each(|f| out.extend(configured(f)));
         } else if l.starts_with('/') {
@@ -203,8 +224,8 @@ fn configured(p: &Path) -> Vec<PathBuf> {
 
 pub fn which(name: &str) -> Option<PathBuf> {
     if name.contains('/') {
-        return Path::new(name).is_file().then(|| std::path::absolute(name).unwrap());
+        return host(Path::new(name)).is_file().then(|| std::path::absolute(name).unwrap());
     }
     let path = std::env::var("PATH").unwrap_or_default();
-    path.split(':').map(|d| Path::new(d).join(name)).find(|p| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+    path.split(':').map(|d| Path::new(d).join(name)).find(|p| host(p).metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
 }

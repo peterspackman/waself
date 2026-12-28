@@ -1,12 +1,12 @@
 //! Extra files that well-known programs need besides their libraries.
 
-use crate::pack::Pack;
+use crate::pack::{host, real, Pack};
 use std::path::{Path, PathBuf};
 
 pub fn add(p: &mut Pack) -> Result<(), String> {
     let names: Vec<String> = p.elves().iter().map(|e| String::from_utf8_lossy(e.rsplit(|&c| c == b'/').next().unwrap()).into_owned()).collect();
-    let dir = |d: &str| Path::new(d).is_dir().then(|| PathBuf::from(d));
-    let sh_name = std::fs::canonicalize("/bin/sh").ok().and_then(|s| s.file_name().map(|f| f.to_string_lossy().into_owned()));
+    let dir = |d: &str| host(Path::new(d)).is_dir().then(|| PathBuf::from(d));
+    let sh_name = real(Path::new("/bin/sh")).and_then(|s| s.file_name().map(|f| f.to_string_lossy().into_owned()));
     let mut done_py = std::collections::HashSet::new();
     let (mut done_term, mut done_gcc, mut done_vim, mut done_perl, mut done_sh) = (false, false, false, false, false);
     for n in &names {
@@ -21,13 +21,13 @@ pub fn add(p: &mut Pack) -> Result<(), String> {
             }
         }
         for (program, d) in [("gdb", "/usr/share/gdb"), ("file", "/usr/lib/file"), ("file", "/usr/share/misc/magic.mgc")] {
-            if n == program && Path::new(d).exists() {
+            if n == program && host(Path::new(d)).exists() {
                 p.copy(Path::new(d), Path::new(d), &[])?;
             }
         }
         if n == "cmake" {
-            for e in std::fs::read_dir("/usr/share").into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("cmake-")) {
-                p.tree(&e.path(), &["Help"])?;
+            for e in std::fs::read_dir(host(Path::new("/usr/share"))).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("cmake-")) {
+                p.tree(&Path::new("/usr/share").join(e.file_name()), &["Help"])?;
             }
         }
         if !done_perl && (n == "perl" || n.starts_with("perl5")) {
@@ -49,7 +49,7 @@ pub fn add(p: &mut Pack) -> Result<(), String> {
             for t in ["x/xterm-256color", "x/xterm", "l/linux", "v/vt100", "d/dumb", "s/screen-256color"] {
                 for d in ["/etc/terminfo", "/lib/terminfo", "/usr/lib/terminfo", "/usr/share/terminfo"] {
                     let f = Path::new(d).join(t);
-                    if f.exists() {
+                    if host(&f).exists() {
                         p.same(&f)?;
                         break;
                     }
@@ -64,7 +64,7 @@ pub fn add(p: &mut Pack) -> Result<(), String> {
             done_gcc = true;
             gcc(p, &names)?;
         }
-        if n == "bash" && Path::new("/etc/inputrc").exists() {
+        if n == "bash" && host(Path::new("/etc/inputrc")).exists() {
             p.same(Path::new("/etc/inputrc"))?;
         }
     }

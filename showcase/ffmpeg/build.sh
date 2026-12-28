@@ -18,12 +18,13 @@ if [ ! -e "$ffmpeg" ]; then
   echo "abda8d77ce8309141f83ab8edf0596834087c52467f6badf376a6a2a4c87cf67  $b/package" | sha256sum -c --quiet
   tar -xJf "$b/package" -C "$b" --strip-components=1 --no-same-owner
 fi
-mkdir -p "$b/bin"
-ln -sf "$(realpath "$ffmpeg")" "$b/bin/ffmpeg"
+# So that the page has it as /usr/bin/ffmpeg.
+mkdir -p "$b/root/usr/bin"
+cp "$ffmpeg" "$b/root/usr/bin/ffmpeg"
 
 # Records which parts each run uses, with a page that has no profile yet.
-program=$b/bin/ffmpeg
-$c "$program" --far "$program" -C /root -q -o "$b/plain/index.html"
+program=/usr/bin/ffmpeg
+$c "$program" --root "$b/root" --far "$program" -C /root -q -o "$b/plain/index.html"
 cat "$top/web/engine.js" "$here/train.mjs" > "$b/train.mjs"
 names() { grep -oE '^[a-z0-9-]+:' "$here/runs.txt" | tr -d : | sort -u; }
 run() { HERE=$here xargs -P "$(($(nproc) / 3 + 1))" -n 1 node --no-warnings --stack-size=4000 "$b/train.mjs" "$b/plain/index.html" "$b"; }
@@ -32,5 +33,5 @@ names | grep '^clip-' | grep -v raw | run
 names | grep -v '^clip-' | run
 ran=()
 for n in $(names | grep -v '^clip-'); do ran+=(--ran "$n=$b/ran/$n"); done
-$c "$program" --far "$program" "${ran[@]}" --front "$here/front.html" --title "ffmpeg in the browser" -C /root -o "$out/index.html"
+$c "$program" --root "$b/root" --far "$program" "${ran[@]}" --front "$here/front.html" --title "ffmpeg in the browser" -C /root -o "$out/index.html"
 echo "To see it: python3 -m http.server -d $out"

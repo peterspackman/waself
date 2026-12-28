@@ -1,5 +1,6 @@
 target/
 demo/
+/showcase/build
 /showcase/desktop/build
 /showcase/conda/build
 /showcase/ffmpeg/build

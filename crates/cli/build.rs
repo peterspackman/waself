@@ -35,6 +35,11 @@ fn wasm(dir: &Path, name: &str, ws_target: &Path, out: &str) {
             c.env_remove(k);
         }
     }
+    // Added to the crate's own flags: keeps local paths out of the panic messages.
+    let top = dir.join("../..").canonicalize().unwrap();
+    let home = std::env::var_os("CARGO_HOME").map(Into::into).or(std::env::home_dir().map(|h| h.join(".cargo"))).unwrap_or_default();
+    let flags = [(home, "cargo"), (top, "waself")].map(|(d, n)| format!("{:?}", format!("--remap-path-prefix={}={n}", d.display())));
+    c.arg("--config").arg(format!("target.wasm32-unknown-unknown.rustflags=[{}]", flags.join(",")));
     let ok = c.current_dir(dir).args(["build", "--release", "--target-dir"]).arg(&target).status().is_ok_and(|s| s.success());
     assert!(ok, "cannot build {name}: is the target installed? (rustup target add wasm32-unknown-unknown)");
     std::fs::copy(target.join(format!("wasm32-unknown-unknown/release/{name}.wasm")), Path::new(out).join(format!("{name}.wasm"))).unwrap();

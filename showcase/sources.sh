@@ -1,18 +1,19 @@
 #!/bin/bash
 # sources.sh LIST...: writes demo/sources.html and demo/licenses/ for the packed files that `--list` names.
-# Needs Debian or Ubuntu.
-cd "$(dirname "$0")/.." || exit
+# Needs the output of root.sh.
+set -e
+cd "$(dirname "$0")/.."
+b=showcase/build
+rm -rf demo/licenses
 mkdir -p demo/licenses
 cp LICENSE demo/licenses/waself.txt
-for l in GPL-2 GPL-3 LGPL-2.1 LGPL-3; do cp /usr/share/common-licenses/$l demo/licenses/$l.txt; done
-rows=$(cat "$@" | sort -u | while read -r f; do
-  [[ $f == */* ]] || f=$(command -v "$f")
-  { dpkg -S "$f" || dpkg -S "${f#/usr}"; } 2>/dev/null | head -1 | sed 's/: .*//'
-done | sort -u | while read -r p; do
-  cp "/usr/share/doc/${p%%:*}/copyright" "demo/licenses/${p%%:*}.txt"
-  dpkg-query -W -f='${binary:Package} ${Version} ${source:Package} ${source:Version}\n' "$p"
-done | while read -r p v s sv; do
-  echo "<tr><td>${p%%:*} $v<td><a href=\"https://launchpad.net/ubuntu/+source/$s/$sv\">$s $sv</a><td><a href=\"licenses/${p%%:*}.txt\">copyright</a>"
+for l in GPL-2 GPL-3 LGPL-2.1 LGPL-3; do cp $b/root/usr/share/common-licenses/$l demo/licenses/$l.txt; done
+# Samples have no directory. Some packages have files in /lib, which is /usr/lib.
+rows=$(cat "$@" | sed 's|^[^/]*$|/usr/bin/&|' | awk -F'\t' '
+  NR == FNR { p = $5; if (p !~ /^\/(usr|etc)\//) p = "/usr" p; of[p] = $1 " " $2 " " $3 " " $4; next }
+  $1 in of { print of[$1] }' $b/files - | sort -u | while read -r p v s sv; do
+  cp "$b/root/usr/share/doc/$p/copyright" "demo/licenses/$p.txt"
+  echo "<tr><td>$p $v<td><a href=\"https://launchpad.net/ubuntu/+source/$s/$sv\">$s $sv</a><td><a href=\"licenses/$p.txt\">copyright</a>"
 done)
 cat > demo/sources.html <<.
 <!DOCTYPE html>
