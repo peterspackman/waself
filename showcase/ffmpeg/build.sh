@@ -14,8 +14,7 @@ mkdir -p "$b/clips" "$b/ran" "$b/plain" "$out"
 ffmpeg=${FFMPEG:-$b/ffmpeg}
 if [ ! -e "$ffmpeg" ]; then
   # GPL: whoever distributes the program has to offer its source.
-  curl -sSfL --retry 3 -o "$b/package" https://johnvansickle.com/ffmpeg/releases/ffmpeg-7.0.2-amd64-static.tar.xz
-  echo "abda8d77ce8309141f83ab8edf0596834087c52467f6badf376a6a2a4c87cf67  $b/package" | sha256sum -c --quiet
+  "$here/../get.sh" https://johnvansickle.com/ffmpeg/releases/ffmpeg-7.0.2-amd64-static.tar.xz abda8d77ce8309141f83ab8edf0596834087c52467f6badf376a6a2a4c87cf67 "$b/package"
   tar -xJf "$b/package" -C "$b" --strip-components=1 --no-same-owner
 fi
 # So that the page has it as /usr/bin/ffmpeg.

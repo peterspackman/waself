@@ -10,8 +10,7 @@ version=2.10.0-1
 mkdir -p "$here/build/$version" "$(dirname "$page")"
 cd "$here/build/$version"
 if [ ! -e bin/micromamba ]; then
-  curl -sSfL --retry 3 -o package https://conda.anaconda.org/conda-forge/linux-64/micromamba-$version.tar.bz2
-  echo "ac4e93e4e20c41525042e7c789efc6a3a615a954dfed52afebe83ddafe4199ad  package" | sha256sum -c --quiet
+  "$here/../get.sh" https://conda.anaconda.org/conda-forge/linux-64/micromamba-$version.tar.bz2 ac4e93e4e20c41525042e7c789efc6a3a615a954dfed52afebe83ddafe4199ad package
   tar -xjf package bin/micromamba
 fi
 
