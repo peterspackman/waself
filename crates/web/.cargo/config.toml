@@ -2,4 +2,4 @@
 target = "wasm32-unknown-unknown"
 
 [target.wasm32-unknown-unknown]
-rustflags = ["-Ctarget-feature=+bulk-memory,+sign-ext,+nontrapping-fptoint", "-Clink-arg=-zstack-size=2097152"]
+rustflags = ["-Ctarget-feature=+bulk-memory,+sign-ext,+nontrapping-fptoint", "-Clink-arg=-zstack-size=2097152", "-Clink-arg=--initial-memory=234881024"]

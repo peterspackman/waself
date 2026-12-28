@@ -12,7 +12,8 @@ const BLOCK: usize = 128 << 10;
 
 fn lzma(b: &[u8]) -> Vec<u8> {
     let mut o = lzma_rust2::LzmaOptions::with_preset(9);
-    o.dict_size = (b.len() as u32).next_power_of_two().clamp(1 << 16, 1 << 26);
+    // The page needs this much memory to unpack it. More makes no big difference.
+    o.dict_size = (b.len() as u32).next_power_of_two().clamp(1 << 16, 1 << 22);
     let mut w = lzma_rust2::LzmaWriter::new_use_header(vec![], &o, Some(b.len() as u64)).unwrap();
     w.write_all(b).unwrap();
     w.finish().unwrap()

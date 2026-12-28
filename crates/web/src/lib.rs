@@ -1,10 +1,56 @@
 //! The translator for JavaScript hosts: for code that appears at run time and programs dropped on a
 //! page.
 
+use std::alloc::{GlobalAlloc, Layout, System};
 use waself_lift::elf::Image;
 use waself_lift::link::{self, Bundle, Item, Kind};
 
 static mut RESULT: [u32; 8] = [0; 8];
+
+/// Room for one large zeroed buffer, such as a program with most parts absent. Untouched pages of it
+/// take no memory, unlike those of an allocation that has to be cleared.
+const ROOM: usize = 128 << 20;
+#[repr(align(65536))]
+struct Room([u8; ROOM]);
+static mut SPARE: Room = Room([0; ROOM]);
+static mut TAKEN: bool = false;
+
+struct Alloc;
+#[global_allocator]
+static ALLOC: Alloc = Alloc;
+fn spare() -> *mut u8 {
+    &raw mut SPARE as *mut u8
+}
+unsafe impl GlobalAlloc for Alloc {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        System.alloc(l)
+    }
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        if TAKEN || l.size() < 16 << 20 || l.size() > ROOM || l.align() > 65536 {
+            return System.alloc_zeroed(l);
+        }
+        TAKEN = true;
+        spare()
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        if p != spare() {
+            return System.dealloc(p, l);
+        }
+        p.write_bytes(0, l.size());
+        TAKEN = false;
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        if p != spare() {
+            return System.realloc(p, l, n);
+        }
+        let q = System.alloc(Layout::from_size_align_unchecked(n, l.align()));
+        if !q.is_null() {
+            std::ptr::copy_nonoverlapping(p, q, l.size().min(n));
+            self.dealloc(p, l);
+        }
+        q
+    }
+}
 
 #[link(wasm_import_module = "host")]
 extern "C" {

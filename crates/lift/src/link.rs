@@ -48,6 +48,8 @@ pub const EXACT: u32 = 16;
 pub const FAR_FILES: u32 = 1 << 31;
 /// Leaves the lowest addresses to non-PIE programs that turn up later.
 const ROOM: u64 = 96 << 20;
+/// Room for the data of programs with absent parts, and the kernel.
+const SPACE: u64 = 192 << 20;
 
 #[derive(Default)]
 pub struct Report {
@@ -666,6 +668,16 @@ pub fn build(kernel: &[u8], b: &Bundle, progress: &(dyn Fn(usize, usize) + Sync)
     table.extend([0x70, 0]);
     uleb(&mut table, (t0 + FIXED + real) as u64);
     m.replace(4, table);
+    // Large programs with most parts absent: some browsers copy all memory when it grows, and the holes
+    // would take memory from then on.
+    if b.files.iter().any(|f| matches!(f.kind, Kind::Far { .. })) {
+        let mut p = 2;
+        let least = crate::wasm::read_uleb(m.section(5), &mut p).max((next + SPACE).div_ceil(65536));
+        let mut s = m.section(5)[..2].to_vec();
+        assert!(s == [1, 0], "one memory without a maximum");
+        uleb(&mut s, least);
+        m.replace(5, s);
+    }
 
     let mut by_owner: Vec<Vec<usize>> = vec![vec![]; images.len()];
     for (i, &k) in owner[..real as usize].iter().enumerate() {

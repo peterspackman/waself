@@ -192,7 +192,9 @@ class Machine {
         fd >>>= 0; iov >>>= 0; n >>>= 0; out >>>= 0;
         if (fd !== 1002) return 8;
         const dv = m.dv, to = dv.getUint32(iov, true), len = dv.getUint32(iov + 4, true), from = Number(at & 0xffffffffn);
-        m.u8.set(m.kept.get(Number(BigInt.asUintN(32, at >> 32n))).read(from, len, n === 2), to);
+        const k = m.kept.get(Number(BigInt.asUintN(32, at >> 32n))), u8 = m.u8.subarray(to, to + len);
+        if (k instanceof Far) k.read(u8, from, n === 2);
+        else u8.set(k.read(from, len));
         dv.setUint32(out, len, true);
         return 0;
       },
@@ -670,9 +672,10 @@ class Far {
     }
     return this.blocks.get(b);
   }
-  // Contents of the file. With `code`, absent parts are left out, as the program never reads them.
-  read(from, n, code) {
-    const out = new Uint8Array(n), p = this.packs[0], end = from + n;
+  // Contents of the file. With `code`, absent parts are left out, as the program never reads them: that
+  // memory stays untouched.
+  read(out, from, code) {
+    const p = this.packs[0], end = from + out.length;
     const u = Far.upper(p, from);
     let i = u && from < p.starts[u - 1] + p.ranges[u - 1][1] ? u - 1 : u;
     for (let at = from; at < end; i++) {
@@ -688,7 +691,6 @@ class Far {
       out.set(p.bytes.subarray(o, o + l), at - from);
       at += l;
     }
-    return out;
   }
 }
 

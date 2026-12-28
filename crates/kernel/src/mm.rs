@@ -6,6 +6,8 @@ use crate::away::Pages;
 use crate::sys::*;
 use crate::vfs::{Kind, Node};
 use crate::{k, SmallMap};
+use dlmalloc::{Allocator, Dlmalloc};
+use std::alloc::Layout;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -23,48 +25,95 @@ pub fn up(x: u32) -> u32 {
 struct Alloc;
 #[global_allocator]
 static ALLOC: Alloc = Alloc;
+static mut HEAP: Dlmalloc<Grow> = Dlmalloc::new_with_allocator(Grow);
 
 /// Address ranges owned by the kernel.
 static mut OWN: [(u32, u32); 4096] = [(0, 0); 4096];
 static mut OWN_N: usize = 0;
+/// Memory between these, there from the start, is used by programs from below and by the kernel from
+/// above. Some browsers copy all memory when it grows.
+static mut HIGH: u32 = 0;
+static mut LOW: u32 = 0;
 
 fn pages() -> u32 {
     core::arch::wasm32::memory_size::<0>() as u32
 }
-unsafe fn note(before: u32) {
-    let after = pages();
-    if after != before {
-        let (a, b) = (before << 16, if after == 65536 { 0xffff_0000 } else { after << 16 });
-        if OWN_N > 0 && OWN[OWN_N - 1].1 == a {
-            OWN[OWN_N - 1].1 = b;
-        } else {
-            assert!(OWN_N < 4096);
-            OWN[OWN_N] = (a, b);
-            OWN_N += 1;
+/// Reserves the programs' addresses.
+pub fn begin(base: u32) {
+    grow_to(base);
+    unsafe { LOW = pages() << 16 };
+}
+
+/// What the kernel's allocator gets its memory from.
+struct Grow;
+unsafe impl Allocator for Grow {
+    fn alloc(&self, size: usize) -> (*mut u8, usize, u32) {
+        const NONE: (*mut u8, usize, u32) = (std::ptr::null_mut(), 0, 0);
+        unsafe {
+            let more = size.max(1 << 20).next_multiple_of(65536) as u32;
+            if let Some(a) = LOW.checked_sub(more).filter(|&a| a >= HIGH) {
+                LOW = a;
+                if OWN_N > 0 && OWN[OWN_N - 1].0 == a + more {
+                    OWN[OWN_N - 1].0 = a;
+                } else {
+                    own_more(a, a + more);
+                }
+                return (a as *mut u8, more as usize, 0);
+            }
+            let before = core::arch::wasm32::memory_grow::<0>(size.div_ceil(65536));
+            if before == usize::MAX {
+                return NONE;
+            }
+            // The last page of all is left out, so that no address wraps around.
+            let (a, b) = ((before as u32) << 16, if pages() == 65536 { 0xffff_0000 } else { pages() << 16 });
+            if b <= a || ((b - a) as usize) < size {
+                return NONE;
+            }
+            if OWN_N > 0 && OWN[OWN_N - 1].1 == a {
+                OWN[OWN_N - 1].1 = b;
+            } else {
+                own_more(a, b);
+            }
+            (a as *mut u8, (b - a) as usize, 0)
         }
     }
+    fn remap(&self, _: *mut u8, _: usize, _: usize, _: bool) -> *mut u8 {
+        std::ptr::null_mut()
+    }
+    fn free_part(&self, _: *mut u8, _: usize, _: usize) -> bool {
+        false
+    }
+    fn free(&self, _: *mut u8, _: usize) -> bool {
+        false
+    }
+    fn can_release_part(&self, _: u32) -> bool {
+        false
+    }
+    fn allocates_zeros(&self) -> bool {
+        true
+    }
+    fn page_size(&self) -> usize {
+        65536
+    }
 }
+unsafe fn own_more(a: u32, b: u32) {
+    assert!(OWN_N < 4096);
+    OWN[OWN_N] = (a, b);
+    OWN_N += 1;
+}
+#[allow(static_mut_refs)]
 unsafe impl std::alloc::GlobalAlloc for Alloc {
-    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
-        let b = pages();
-        let p = std::alloc::System.alloc(l);
-        note(b);
-        p
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        HEAP.malloc(l.size(), l.align())
     }
-    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
-        std::alloc::System.dealloc(p, l)
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        HEAP.free(p, l.size(), l.align())
     }
-    unsafe fn realloc(&self, p: *mut u8, l: std::alloc::Layout, n: usize) -> *mut u8 {
-        let b = pages();
-        let p = std::alloc::System.realloc(p, l, n);
-        note(b);
-        p
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        HEAP.realloc(p, l.size(), l.align(), n)
     }
-    unsafe fn alloc_zeroed(&self, l: std::alloc::Layout) -> *mut u8 {
-        let b = pages();
-        let p = std::alloc::System.alloc_zeroed(l);
-        note(b);
-        p
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        HEAP.calloc(l.size(), l.align())
     }
 }
 fn own() -> &'static [(u32, u32)] {
@@ -72,6 +121,7 @@ fn own() -> &'static [(u32, u32)] {
 }
 
 pub fn grow_to(end: u32) -> bool {
+    unsafe { HIGH = HIGH.max(end) };
     let have = (pages() as u64) << 16;
     if end as u64 <= have {
         return true;

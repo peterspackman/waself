@@ -738,7 +738,7 @@ fn boot_as(hosted: bool) {
         let f: extern "C" fn(u32, u32, u32) = std::mem::transmute(std::ptr::read_volatile(&g.copy) as usize);
         let mut b = [0u8; 4];
         f(b.as_mut_ptr() as u32, g.manifest, 4);
-        mm::grow_to(u32::from_le_bytes(b));
+        mm::begin(u32::from_le_bytes(b));
     }
     boot(hosted)
 }

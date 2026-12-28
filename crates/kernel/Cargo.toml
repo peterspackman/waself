@@ -9,6 +9,7 @@ description = "A small Linux in WebAssembly, linked into every converted program
 crate-type = ["cdylib"]
 
 [dependencies]
+dlmalloc = "0.2.14"
 
 [profile.release]
 opt-level = "s"

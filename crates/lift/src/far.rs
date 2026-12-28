@@ -143,6 +143,8 @@ fn describe(im: &Image, starts: &[Start], sigs: &[Sig], groups: &[u32], flags: b
 /// The inverse of the above, without contents: see `Late::supply`.
 pub fn open(b: &[u8]) -> Option<Late> {
     let mut r = Reader(b, 0);
+    // Every item takes at least a byte.
+    let fits = |n: u32| (n as usize <= b.len()).then_some(n as usize);
     let (lo, len, entry, pie, strict, flags, n) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?);
     let mut im = Image::raw(vec![0; len as usize], lo, entry);
     (im.pie, im.strict, im.nulls, im.raw) = (pie != 0, strict & 1 != 0, strict & 2 != 0, false);
@@ -151,7 +153,9 @@ pub fn open(b: &[u8]) -> Option<Late> {
         im.segs.push(Seg { addr: r.u32()?, memsz: r.u32()?, filesz: r.u32()?, off: r.u32()?, exec: r.u32()? != 0, write: r.u32()? != 0 });
     }
     let mut at = 0;
-    for _ in 0..r.u32()? {
+    let n = r.u32()?;
+    im.fdes.reserve_exact(fits(n)?);
+    for _ in 0..n {
         at += r.u32()?;
         im.fdes.push(Fde { start: at, end: at + r.u32()?, pads: vec![] });
     }
@@ -164,7 +168,8 @@ pub fn open(b: &[u8]) -> Option<Late> {
         kinds.push(Sig::from_words(w));
     }
     let n = r.u32()?;
-    let (mut starts, mut sigs, mut groups) = (vec![], vec![], vec![]);
+    let m = fits(n)?;
+    let (mut starts, mut sigs, mut groups) = (Vec::with_capacity(m), Vec::with_capacity(m), Vec::with_capacity(m));
     at = 0;
     for _ in 0..n {
         at += r.u32()?;

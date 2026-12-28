@@ -119,6 +119,10 @@ pre { margin: 8px 0 0; max-height: 260px; overflow: auto; font: 12px/1.5 var(--m
   const config = JSON.parse($('config').textContent), MB = n => (n / 1e6).toFixed(1) + ' MB', size = n => n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : MB(n);
   const say = (s, bad) => { $('state').textContent = s; $('state').classList.toggle('bad', !!bad); };
 
+  // Is there while ffmpeg starts. Storage may be off.
+  const safe = f => { try { return f(sessionStorage); } catch { return null; } };
+  const starting = { get: () => safe(s => s.getItem('starting')), set: x => safe(s => s.setItem('starting', x)), clear: () => safe(s => s.removeItem('starting')) };
+
   const far = config.far[0], g = document.querySelector('#map canvas').getContext('2d'), W = 1200, H = 44;
   let came = 0;
   const seen = new Uint32Array(W * H), light = (from, n) => {
@@ -139,6 +143,7 @@ pre { margin: 8px 0 0; max-height: 260px; overflow: auto; font: 12px/1.5 var(--m
       let at = 0;
       for (const [skip, n] of far.packs[k].ranges) { light(at + skip, n); at += skip + n; }
     }
+    if (starting.get() !== null) starting.set(MB(came));
     requestAnimationFrame(paint);
   };
 
@@ -154,7 +159,7 @@ pre { margin: 8px 0 0; max-height: 260px; overflow: auto; font: 12px/1.5 var(--m
     } else if (m.files) files = m.files;
     else if (m.file) { const w = waiting.get(m.file.name); if (w) w(m.file.data); }
     else if (m.notice) say(m.notice, true);
-    else if (m.failed) { say('Failed to start: ' + m.failed, true); $('go').disabled = true; }
+    else if (m.failed) { starting.clear(); say('Failed to start: ' + m.failed, true); $('go').disabled = true; }
     else if ('exit' in m && run) { const r = run; run = null; r.done(m.exit, m.error); }
   });
   const options = args => ({ args: ['-hide_banner', ...args], stdin: null, rows: 24, cols: 500 });
@@ -331,13 +336,27 @@ pre { margin: 8px 0 0; max-height: 260px; overflow: auto; font: 12px/1.5 var(--m
     if (typeof WebAssembly !== 'object' || typeof DecompressionStream !== 'function') throw new Error('this browser is too old');
     came = performance.getEntriesByType('navigation')[0]?.encodedBodySize || 0;
     paint();
+    // Browsers on phones end pages that use much memory, and load them again. Don't do that forever.
+    const last = starting.get();
+    if (last !== null) {
+      say(`The browser stopped this page while ffmpeg was starting (${last} fetched). It may not have enough memory.`, true);
+      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Try again' });
+      $('stage').replaceChildren(b);
+      await new Promise(r => { b.onclick = r; });
+      b.remove();
+      say('Starting ffmpeg\u2026');
+    }
+    starting.set(MB(came));
+    addEventListener('pagehide', starting.clear);
     const bytes = await load(config), { parts, translator, small, fetch, build } = config;
     const { status, log } = await ffmpeg(['-version'], undefined, o => post({ start: { parts, translator, small, fetch, build, far: config.far, runs: ['about'], watchFiles: true, base: location.href.replace(/#.*/, ''), ...o }, bytes }, [bytes.buffer]));
     if (status) throw new Error('ffmpeg does not start');
+    starting.clear();
     if (!source) say(`${(/ffmpeg version [\w.]+/.exec(log) || ['ffmpeg'])[0]} is ready.`);
     ready();
     ahead();
   } catch (e) {
+    starting.clear();
     say('Failed to start: ' + e.message, true);
   }
 })();
