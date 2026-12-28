@@ -13,7 +13,7 @@ in a browser or in node. No source code, no CPU interpreter, no disk image.
 
 ## Examples
 
-`showcase/build.sh` writes these to `demo/`:
+These are at [waself.prs.wiki](https://waself.prs.wiki); `showcase/build.sh` writes them to `demo/`:
 
 * **convert.html** converts the binary you drop on it, locally. It also runs programs from conda-forge
   by link: `convert.html#ripgrep --version`.
