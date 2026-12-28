@@ -134,7 +134,7 @@ fn env(f: impl Fn(&str) -> u32, helper: u32, several: u32, cpu: u32) -> Env {
 }
 
 /// Number of helpers before the translated functions: see `helpers`.
-const HELPERS: u32 = 9 + SEVERAL;
+const HELPERS: u32 = 10 + SEVERAL;
 /// Table slots before those of translated functions.
 const FIXED: u32 = 3;
 const RETURNS: [u8; 3] = [I32, I64, V128];
@@ -150,9 +150,12 @@ const RETURNS: [u8; 3] = [I32, I64, V128];
 /// * `jump(pc, budget, usual)` tail-calls any address.
 /// * `rest(pc)` yields, to continue at `pc` later.
 /// * `enter(pc, budget) -> pc` is for the kernel.
-/// * `missed(pc, budget, _)` is the table entry of untranslated addresses. The last result is for
-///   `wasm::hints`.
-fn helpers(m: &mut Module, cpu: u32, cache: u32, fill: u32, miss: u32, f0: u32, note: Option<(u32, u32)>) -> (Vec<u32>, Vec<u8>, [(u32, Vec<u32>); 2]) {
+/// * `missed(pc, budget, _)` is the table entry of untranslated addresses.
+/// * `other(budget, rsp, rdi, cache line)` calls table entries from `own` on, which are in other modules:
+///   see `Code::leave`. It takes wasm stack, so it unwinds when there is none left.
+///
+/// The last result is for `wasm::hints`.
+fn helpers(m: &mut Module, cpu: u32, cache: u32, fill: u32, miss: u32, f0: u32, own: u32, note: Option<(u32, u32)>) -> (Vec<u32>, Vec<u8>, [(u32, Vec<u32>); 2]) {
     use op::*;
     let table = m.typ(&TABLE, &RETURNS);
     let mut types = vec![
@@ -167,6 +170,15 @@ fn helpers(m: &mut Module, cpu: u32, cache: u32, fill: u32, miss: u32, f0: u32, 
     let (rax, rsp, rdi, xmm0, pc) = (cpu, cpu + 32, cpu + 56, cpu + crate::gen::cpu::XMM, cpu + func::PC);
     let (go, jump) = (f0 + 2, f0 + 3);
     let (far_miss, jump_miss) = (f0 + 7 + SEVERAL, f0 + 8 + SEVERAL);
+    let other = f0 + 9 + SEVERAL;
+    let away = |c: &mut Code, line: u32, args: &dyn Fn(&mut Code)| {
+        c.get(line).mem(I32_LOAD, cache + 4).i32c(own as i32).op(I32_GE_U).if_();
+        args(c);
+        c.get(line).op(RETURN_CALL).u(other).end();
+    };
+    let from_cpu = |c: &mut Code| {
+        c.get(1).i32c(0).mem(I64_LOAD, rsp).i64c(8).op(I64_ADD).i32c(0).mem(I64_LOAD, rdi);
+    };
     let mut out = vec![];
 
     // far(pc, budget, ret, sp, rdi)
@@ -182,6 +194,7 @@ fn helpers(m: &mut Module, cpu: u32, cache: u32, fill: u32, miss: u32, f0: u32, 
     func::line(&mut c, 0);
     c.tee(5).mem(I32_LOAD, cache).get(0).op(I32_NE).rarely().if_();
     c.get(0).get(1).get(3).get(4).get(5).op(RETURN_CALL).u(far_miss).end();
+    away(&mut c, 5, &|c| _ = c.get(1).get(3).get(4));
     c.get(5).mem(I32_LOAD, cache + 8).get(1).get(3).get(4).get(5).mem(I32_LOAD, cache + 4).op(RETURN_CALL_INDIRECT).u(table).u(0).end();
     let head = func_body(&mut out, &[I32, I64], &c.b);
     let cold = |c: &Code, head: u32| c.cold.iter().map(|p| p + head).collect();
@@ -206,6 +219,7 @@ fn helpers(m: &mut Module, cpu: u32, cache: u32, fill: u32, miss: u32, f0: u32, 
     c.tee(3).mem(I32_LOAD, cache).get(0).op(I32_NE).rarely().if_();
     c.get(0).get(1).get(2).get(3).op(RETURN_CALL).u(jump_miss).end();
     c.get(3).mem(I32_LOAD, cache + 8).tee(4).get(2).op(I32_OR).op(I32_EQZ).if_().get(0).op(RETURN_CALL).u(go).end();
+    away(&mut c, 3, &from_cpu);
     c.get(4).get(1).i32c(0).mem(I64_LOAD, rsp).i64c(8).op(I64_ADD).i32c(0).mem(I64_LOAD, rdi).get(3).mem(I32_LOAD, cache + 4).op(RETURN_CALL_INDIRECT).u(table).u(0).end();
     let head = func_body(&mut out, &[I32, I32], &c.b);
     let jump_cold = (f0 + 3, cold(&c, head));
@@ -233,6 +247,7 @@ fn helpers(m: &mut Module, cpu: u32, cache: u32, fill: u32, miss: u32, f0: u32, 
     types.push(m.typ(&[I32, I32, I64, I64, I32], &RETURNS));
     let mut c = Code::default();
     c.get(0).call(fill).op(DROP);
+    away(&mut c, 4, &|c| _ = c.get(1).get(2).get(3));
     c.get(4).mem(I32_LOAD, cache + 8).get(1).get(2).get(3).get(4).mem(I32_LOAD, cache + 4).op(RETURN_CALL_INDIRECT).u(table).u(0).end();
     func_body(&mut out, &[], &c.b);
 
@@ -241,8 +256,17 @@ fn helpers(m: &mut Module, cpu: u32, cache: u32, fill: u32, miss: u32, f0: u32, 
     let mut c = Code::default();
     c.get(0).call(fill).op(DROP);
     c.get(3).mem(I32_LOAD, cache + 8).tee(4).get(2).op(I32_OR).op(I32_EQZ).if_().get(0).op(RETURN_CALL).u(go).end();
+    away(&mut c, 3, &from_cpu);
     c.get(4).get(1).i32c(0).mem(I64_LOAD, rsp).i64c(8).op(I64_ADD).i32c(0).mem(I64_LOAD, rdi).get(3).mem(I32_LOAD, cache + 4).op(RETURN_CALL_INDIRECT).u(table).u(0).end();
     func_body(&mut out, &[I32], &c.b);
+
+    // other(budget, sp, rdi, line)
+    types.push(m.typ(&[I32, I64, I64, I32], &RETURNS));
+    let mut c = Code::default();
+    c.get(0).i32c(256).op(I32_SUB).tee(0).i32c(0).op(I32_LT_S).if_();
+    c.i32c(0).get(2).mem(I64_STORE, rdi).get(3).mem(I32_LOAD, cache).op(RETURN_CALL).u(go).end();
+    c.get(3).mem(I32_LOAD, cache + 8).get(0).get(1).get(2).get(3).mem(I32_LOAD, cache + 4).op(CALL_INDIRECT).u(table).u(0).end();
+    func_body(&mut out, &[], &c.b);
     (types, out, [far_cold, jump_cold])
 }
 
@@ -578,7 +602,7 @@ pub fn build(kernel: &[u8], b: &Bundle, progress: &(dyn Fn(usize, usize) + Sync)
     let mut jobs = vec![];
     for (i, s) in starts.iter().enumerate() {
         for (k, s) in s.iter().enumerate() {
-            jobs.push((Ctx { img: &images[i].1, env: &env, funcs: Funcs { own: Some(&own[i]), all: &all, known: None }, cache, fill, fuel, exact: b.features & EXACT != 0, flags: rep.flags.is_some(), seen: None }, s, t0 + FIXED + firsts[i] + k as u32));
+            jobs.push((Ctx { img: &images[i].1, env: &env, funcs: Funcs { own: Some(&own[i]), all: &all, known: None }, cache, fill, fuel, exact: b.features & EXACT != 0, flags: rep.flags.is_some(), seen: None, apart: 0 }, s, t0 + FIXED + firsts[i] + k as u32));
         }
     }
     let total = jobs.len();
@@ -621,7 +645,7 @@ pub fn build(kernel: &[u8], b: &Bundle, progress: &(dyn Fn(usize, usize) + Sync)
     let m_miss = m.func("miss");
     let (m_noting, m_note) = (m.address("NOTING"), m.func("note"));
     let ftype = m.typ(&TABLE, &RETURNS);
-    let (ht, hc, cold) = helpers(&mut m, cpu, cache, fill, m_miss, f0 + 1, some.is_some().then(|| (m_noting, m_note)));
+    let (ht, hc, cold) = helpers(&mut m, cpu, cache, fill, m_miss, f0 + 1, t0 + FIXED + real, some.is_some().then(|| (m_noting, m_note)));
     ht.iter().for_each(|&t| uleb(&mut types, t as u64));
     code.extend(hc);
     m.hint(crate::wasm::hints(cold.iter().map(|x| (x.0, &x.1[..])).chain(outs.iter().enumerate().map(|(k, o)| (body0 + k as u32, &o.cold[..])))));
@@ -1112,7 +1136,7 @@ fn alone(im: &Image, starts: &[Start], mut sigs: Vec<Sig>, known: &HashMap<u32, 
     let mut outs = vec![];
     let mut pieces = vec![];
     for (k, s) in starts.iter().enumerate() {
-        let cx = Ctx { img: im, env: &env, funcs: Funcs { own: None, all: &funcs, known: Some(known) }, cache: at[1], fill: numbers["fill"], fuel: at[2], exact: crate::gen::host(EXACT), flags, seen: Some(seen) };
+        let cx = Ctx { img: im, env: &env, funcs: Funcs { own: None, all: &funcs, known: Some(known) }, cache: at[1], fill: numbers["fill"], fuel: at[2], exact: crate::gen::host(EXACT), flags, seen: Some(seen), apart: f0 };
         let mut o = func::translate(&cx, s, table + k as u32).into_iter();
         outs.extend(o.next());
         pieces.extend(o);

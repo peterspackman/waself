@@ -7,6 +7,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { inflateRawSync } from 'node:zlib';
+import { tails } from './tails.mjs';
+
+// Every module on the way.
+const compile = WebAssembly.compile, leaving = new Set();
+let modules = 0;
+WebAssembly.compile = b => { modules++; tails(b).bad.forEach(x => leaving.add(x)); return compile(b); };
 
 const top = path.join(import.meta.dirname, '..'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'far-')), tool = top + '/target/release/waself';
 const engine = dir + '/engine.mjs';
@@ -14,7 +20,7 @@ fs.writeFileSync(engine, fs.readFileSync(top + '/web/engine.js') + '\nexport { M
 const { Machine, Far, FAR, loadTranslator } = await import(engine);
 const PROGRAMS = {
   calls: ['gcc', '-O2', 'calls.c'], 'calls-O0': ['gcc', '-O0', 'calls.c'], rounding: ['gcc', '-O2', 'rounding.c', '-lm'],
-  byhand: ['gcc', '-O2', 'byhand.c'], exceptions: ['g++', '-std=c++20', '-O2', 'exc.cpp'],
+  byhand: ['gcc', '-O2', 'byhand.c'], tails: ['gcc', '-O2', 'tails.c'], exceptions: ['g++', '-std=c++20', '-O2', 'exc.cpp'],
 };
 
 async function open(page) {
@@ -65,6 +71,7 @@ for (const [name, [cc, ...args]] of Object.entries(PROGRAMS)) {
     console.log(`${name}: run ${wrong} is DIFFERENT at line ${k + 1}:\n  ${a[k]}\n  ${b[k]}`);
   } else console.log(`${name}: same, ${all.length} times; ${fs.statSync(elf).size >> 10} KB, of which ${results[0].got >> 10} KB came, ${ran.length} notes`);
 }
+if (leaving.size) { bad++; console.log('tail calls between modules:', [...leaving].slice(0, 5)); }
 if (!bad) fs.rmSync(dir, { recursive: true });
-console.log(bad ? `${bad} DIFFERENT, see ${dir}` : 'all right');
+console.log(bad ? `${bad} DIFFERENT, see ${dir}` : `all right, ${modules} modules`);
 process.exit(bad ? 1 : 0);

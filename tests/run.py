@@ -56,6 +56,7 @@ TESTS = {
     'rounding': (['gcc', '-O2', source('rounding.c'), '-lm'], [], []),
     'rounding-static': (['gcc', '-O2', '-static', source('rounding.c'), '-lm'], [], []),
     'by-hand': (['gcc', '-O2', source('byhand.c')], [], []),
+    'tail-calls': (['gcc', '-O2', source('tails.c')], [], []),
     'exceptions': (['g++', '-std=c++20', '-O2', source('exc.cpp')], [], []),
     'exceptions-static': (['g++', '-std=c++20', '-O2', '-static', source('exc.cpp')], [], []),
     # Converted with --avx; the host CPU must have AVX2 and FMA.

@@ -41,6 +41,8 @@ pub struct Ctx<'a> {
     pub flags: bool,
     /// Profiled targets of pointer calls, by return address.
     pub seen: Option<&'a HashMap<u32, Vec<u32>>>,
+    /// Functions below this number are in other modules. See `Code::leave`.
+    pub apart: u32,
 }
 
 /// How floating point is done. `Plain` uses wasm's own and is the only mode without `Ctx::exact`.
@@ -1604,12 +1606,14 @@ fn assemble(cx: &Ctx, start: &Start, index: u32, ex: &Explorer, blocks: &[Block]
     };
     let body_of = |pc: &u32| 1 + at[pc];
     let guess = |b: usize| match &blocks[b].term {
-        Term::Call(i, None, _) | Term::Indirect(i, None) => expected(i),
+        Term::Call(i, None, _) => expected(i),
+        Term::Indirect(i, None) => expected(i).filter(|e| e.1 >= cx.apart),
         _ => None,
     };
     let callee = |b: usize| -> Option<(u32, Sig)> {
         match &blocks[b].term {
-            Term::Call(_, Some(t), _) | Term::Away(t) => cx.funcs.get(t).copied(),
+            Term::Call(_, Some(t), _) => cx.funcs.get(t).copied(),
+            Term::Away(t) => cx.funcs.get(t).copied().filter(|f| f.0 >= cx.apart),
             _ => guess(b).map(|g| (g.1, g.2)),
         }
     };
@@ -2064,7 +2068,7 @@ fn assemble(cx: &Ctx, start: &Start, index: u32, ex: &Explorer, blocks: &[Block]
         let mut c = Code::default();
         put_away(&mut c, &mut gen, dirty_in[1 + b]);
         sync_flags(&mut c, &mut gen, live_in[1 + b]);
-        c.get(next).op(RETURN_CALL).u(cx.env.rest);
+        c.get(next).leave(cx.env.rest, cx.apart);
         pause.insert(1 + b, Exit { pc: Some(blocks[b].pc), at: None, code: c.b });
     }
     // Jump tables lead to a loop's header without a place to count.
@@ -2150,7 +2154,7 @@ fn assemble(cx: &Ctx, start: &Start, index: u32, ex: &Explorer, blocks: &[Block]
                         asm.c.op(RETURN_CALL).b.extend(TWIN);
                         asm.c.end();
                     }
-                    if calls || lookup {
+                    if calls || lookup || cx.apart != 0 {
                         asm.c.get(1).i32c(asm.weight as i32).op(I32_SUB).set(1);
                     }
                     if g.multi[x] {
@@ -2200,7 +2204,7 @@ fn assemble(cx: &Ctx, start: &Start, index: u32, ex: &Explorer, blocks: &[Block]
                         // Out of wasm stack: unwind it. All state is on the guest's stack.
                         asm.c.get(1).i32c(0).op(I32_LT_S).rarely().if_();
                         put_away(&mut asm.c, &mut gen, have);
-                        asm.c.i32c(start.pc as i32).op(RETURN_CALL).u(cx.env.go).end();
+                        asm.c.i32c(start.pc as i32).leave(cx.env.go, cx.apart).end();
                     }
                     if k == 0 {
                         let m = need_in[flow[x][0]] & !have & given[k];
@@ -2228,7 +2232,7 @@ fn assemble(cx: &Ctx, start: &Start, index: u32, ex: &Explorer, blocks: &[Block]
                             asm.c.end();
                         }
                     }
-                    asm.c.get(jpc).op(RETURN_CALL).u(cx.env.rest).end();
+                    asm.c.get(jpc).leave(cx.env.rest, cx.apart).end();
                     let k = g.succ[x].len();
                     if let Some(&(first, _)) = g.first.get(&x) {
                         asm.label(first, jt, k);
@@ -2253,7 +2257,7 @@ fn assemble(cx: &Ctx, start: &Start, index: u32, ex: &Explorer, blocks: &[Block]
                         let mut c = Code::default();
                         put_away(&mut c, &mut gen, dirty_in[x]);
                         sync_flags(&mut c, &mut gen, live_in[x]);
-                        c.get(jpc).op(RETURN_CALL).u(cx.env.rest);
+                        c.get(jpc).leave(cx.env.rest, cx.apart);
                         asm.tick_shared(cx, Exit { pc: None, at: None, code: c.b });
                         self::line(&mut asm.c, jpc);
                         asm.c.tee(line).mem(I32_LOAD, cx.cache);
@@ -2272,7 +2276,7 @@ fn assemble(cx: &Ctx, start: &Start, index: u32, ex: &Explorer, blocks: &[Block]
                     put_away(&mut asm.c, &mut gen, dirty_in[x]);
                     asm.c.get(jpc).get(1);
                     balanced(&mut asm.c, &mut gen, usize::MAX);
-                    asm.c.op(RETURN_CALL).u(cx.env.jump);
+                    asm.c.leave(cx.env.jump, cx.apart);
                 }
                 Some(Node::Body(b)) => {
                     let p = parts[b].as_ref().unwrap();
@@ -2281,7 +2285,7 @@ fn assemble(cx: &Ctx, start: &Start, index: u32, ex: &Explorer, blocks: &[Block]
                         let mut c = Code::default();
                         put_away(&mut c, &mut gen, dirty_in[x]);
                         sync_flags(&mut c, &mut gen, live_in[x]);
-                        c.i32c(block.pc as i32).op(RETURN_CALL).u(cx.env.go);
+                        c.i32c(block.pc as i32).leave(cx.env.go, cx.apart);
                         asm.c.i32c(0).mem(I32_LOAD, cpu + cpu::SLOW);
                         let d = asm.exit(&Exit { pc: None, at: None, code: c.b });
                         asm.c.rarely().br_if(d);
@@ -2290,7 +2294,7 @@ fn assemble(cx: &Ctx, start: &Start, index: u32, ex: &Explorer, blocks: &[Block]
                         let mut c = Code::default();
                         put_away(&mut c, &mut gen, dirty_in[x]);
                         sync_flags(&mut c, &mut gen, live_in[x]);
-                        c.get(next).op(RETURN_CALL).u(cx.env.rest);
+                        c.get(next).leave(cx.env.rest, cx.apart);
                         asm.tick_shared(cx, Exit { pc: Some(block.pc), at: None, code: c.b });
                     } else if ticks.contains(&b) && !asm.counted.contains_key(&x) {
                         asm.c.get(fuel).i32c(1).op(I32_SUB).tee(fuel).op(I32_EQZ);
@@ -2338,7 +2342,7 @@ fn assemble(cx: &Ctx, start: &Start, index: u32, ex: &Explorer, blocks: &[Block]
                         // resume it, as in JIT compilers. Saving everything would make ordinary
                         // programs 15% slower.
                         put_away(&mut c, &mut gen, (dirty_in[x] & need_in[x] | f.set) & if cx.img.raw { !0 } else { RSP });
-                        c.get(fault).get(next).call(cx.env.trap).op(RETURN_CALL).u(cx.env.go);
+                        c.get(fault).get(next).call(cx.env.trap).leave(cx.env.go, cx.apart);
                         let at = (gen.reg_local(f.at.0 as usize), f.at.1);
                         let d = asm.exit(&Exit { pc: Some(f.pc), at: Some(at), code: c.b });
                         // No branch hint: there are too many of these, and it gains nothing.
@@ -2364,12 +2368,15 @@ fn assemble(cx: &Ctx, start: &Start, index: u32, ex: &Explorer, blocks: &[Block]
                                 }
                             }
                         }
-                        if jump && sig.rets == RESULTS {
+                        // Our caller expects the same of us. Functions that jump to each other in turn
+                        // have the same results, so these chains take no stack.
+                        let same = sig.rets == RESULTS || sig.rets == own.rets;
+                        if jump && same {
                             c.op(RETURN_CALL).u(f);
                         } else {
                             c.call(f);
                         }
-                        if jump && sig.rets != RESULTS {
+                        if jump && !same {
                             // Results that the callee leaves unchanged.
                             let (ax, x0) = (gen.reg_local(0), gen.reg_local(16));
                             let x0_sc = gen.is_scalar(0);
@@ -2443,7 +2450,7 @@ fn assemble(cx: &Ctx, start: &Start, index: u32, ex: &Explorer, blocks: &[Block]
                                         c.end();
                                     }
                                 }
-                                c.get(jpc).op(RETURN_CALL).u(cx.env.rest);
+                                c.get(jpc).leave(cx.env.rest, cx.apart);
                                 let out = asm.exit(&Exit { pc: None, at: None, code: c.b });
                                 asm.c.get(fuel).i32c(16).op(I32_SUB).tee(fuel).i32c(0).op(I32_LE_S).rarely().br_if(out);
                                 if bounded_block[b] {
@@ -2506,7 +2513,7 @@ fn assemble(cx: &Ctx, start: &Start, index: u32, ex: &Explorer, blocks: &[Block]
                             seen[b].iter().for_each(|_| _ = asm.c.end());
                             // Anything but an ordinary return is passed on.
                             let mut c = Code::default();
-                            c.get(status).get(ax).get(x0).get(sp).op(RETURN_CALL).u(cx.env.stray);
+                            c.get(status).get(ax).get(x0).get(sp).leave(cx.env.stray, cx.apart);
                             if ret.is_none() {
                                 if !branching {
                                     asm.c.set(x0).set(ax).set(status);
@@ -2539,7 +2546,7 @@ fn assemble(cx: &Ctx, start: &Start, index: u32, ex: &Explorer, blocks: &[Block]
                         }
                         Term::Syscall(ret) => {
                             asm.c.i32c(*ret as i32).call(cx.env.syscall);
-                            asm.c.tee(next).i32c(*ret as i32).op(I32_NE).rarely().if_().get(next).op(RETURN_CALL).u(cx.env.go).end();
+                            asm.c.tee(next).i32c(*ret as i32).op(I32_NE).rarely().if_().get(next).leave(cx.env.go, cx.apart).end();
                             load(&mut asm.c, &mut gen, need_in[flow[x][0]] & RAX);
                             asm.work.push(Step::Edge(x, 0));
                         }
@@ -2574,7 +2581,7 @@ fn assemble(cx: &Ctx, start: &Start, index: u32, ex: &Explorer, blocks: &[Block]
                                 let mut c = Code::default();
                                 c.get(next);
                                 results(&mut c, &mut gen, true);
-                                c.get(sp).i64c(8 + extra).op(I64_ADD).op(RETURN_CALL).u(cx.env.stray);
+                                c.get(sp).i64c(8 + extra).op(I64_ADD).leave(cx.env.stray, cx.apart);
                                 if piece || extra != 0 {
                                     asm.c.b.extend_from_slice(&c.b);
                                     continue;
@@ -2591,22 +2598,22 @@ fn assemble(cx: &Ctx, start: &Start, index: u32, ex: &Explorer, blocks: &[Block]
                             asm.c.op(RETURN);
                         }
                         Term::Last(ret) => {
-                            asm.c.i32c(*ret as i32).call(cx.env.syscall).op(RETURN_CALL).u(cx.env.go);
+                            asm.c.i32c(*ret as i32).call(cx.env.syscall).leave(cx.env.go, cx.apart);
                         }
                         Term::Trap(k) => {
                             let last = block.ins.last().map_or(block.pc, |i| i.next_ip() as u32);
-                            asm.c.i32c(*k as i32).i32c(last as i32).call(cx.env.trap).op(RETURN_CALL).u(cx.env.go);
+                            asm.c.i32c(*k as i32).i32c(last as i32).call(cx.env.trap).leave(cx.env.go, cx.apart);
                         }
                         Term::Unsupported => {
                             let last = block.ins.last().map_or(block.pc, |i| i.next_ip() as u32);
                             asm.c.i32c(last as i32).call(cx.env.unsupported);
-                            asm.c.i32c(4).i32c(last as i32).call(cx.env.trap).op(RETURN_CALL).u(cx.env.go);
+                            asm.c.i32c(4).i32c(last as i32).call(cx.env.trap).leave(cx.env.go, cx.apart);
                         }
                         Term::Away(t) => match callee(b) {
                             Some(to) => {
                                 let mut c = Code::default();
                                 sync(&mut c, &mut gen, (dirty_in[x] | p.defs) & to.1.args);
-                                c.i32c(*t as i32).op(RETURN_CALL).u(cx.env.go);
+                                c.i32c(*t as i32).leave(cx.env.go, cx.apart);
                                 if piece {
                                     asm.c.b.extend_from_slice(&c.b);
                                     continue;
@@ -2622,7 +2629,7 @@ fn assemble(cx: &Ctx, start: &Start, index: u32, ex: &Explorer, blocks: &[Block]
                             None => {
                                 asm.c.i32c(*t as i32).get(1);
                                 balanced(&mut asm.c, &mut gen, b);
-                                asm.c.op(RETURN_CALL).u(cx.env.jump);
+                                asm.c.leave(cx.env.jump, cx.apart);
                             }
                         },
                     }

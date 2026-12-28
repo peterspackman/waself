@@ -480,6 +480,15 @@ impl Code {
         self.b.push(op::CALL);
         self.u(f)
     }
+    /// Tail-calls `f`. Not if it is in another module, as numbers below `apart` are: WebKit on iOS 27.0
+    /// to 27.2 crashes there (https://bugs.webkit.org/show_bug.cgi?id=325447).
+    pub fn leave(&mut self, f: u32, apart: u32) -> &mut Self {
+        if f < apart {
+            self.call(f).op(op::RETURN)
+        } else {
+            self.op(op::RETURN_CALL).u(f)
+        }
+    }
     pub fn br(&mut self, d: u32) -> &mut Self {
         self.b.push(op::BR);
         self.u(d)
