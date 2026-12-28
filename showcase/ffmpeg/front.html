@@ -38,7 +38,7 @@ button:hover, .button:hover { filter: brightness(1.12); }
 button:disabled { opacity: .5; cursor: default; filter: none; }
 .main { background: var(--leaf); border-color: var(--leaf); color: #10140d; }
 :is(button, select, input, textarea, a, summary):focus-visible, .button:focus-within { outline: 2px solid var(--amber); outline-offset: 2px; }
-.button input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.button input { position: absolute; opacity: 0; width: 1px; height: 1px; overflow: hidden; pointer-events: none; }
 #result { padding: 22px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); align-content: start; }
 #stage:empty { display: none; }
 #stage :is(video, img) { display: block; width: 100%; border-radius: 6px; background: #000; }

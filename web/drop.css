@@ -21,7 +21,7 @@ form { display: grid; gap: 12px; }
 .button:hover, button:hover { filter: brightness(1.12); }
 button:disabled { opacity: .55; cursor: default; }
 .button:focus-within, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
-.button input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.button input { position: absolute; opacity: 0; width: 1px; height: 1px; overflow: hidden; pointer-events: none; }
 #args, #package, #text, select { box-sizing: border-box; padding: 8px 11px; border: 1px solid var(--line); border-radius: 7px; background: #14161b; color: var(--ink); font: 14px/1.4 ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; }
 #args, #package { flex: 1 1 180px; min-width: 0; }
 #text { width: 100%; resize: vertical; }
