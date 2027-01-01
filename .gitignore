@@ -4,4 +4,6 @@ demo/
 /showcase/desktop/build
 /showcase/conda/build
 /showcase/ffmpeg/build
+/showcase/luajit/build
+/showcase/torch/build
 .cloudflare

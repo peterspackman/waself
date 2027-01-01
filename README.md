@@ -21,8 +21,11 @@ These are at [waself.prs.wiki](https://waself.prs.wiki); `showcase/build.sh` wri
   NumPy, SciPy, pandas, R, gcc, ... Everything but bash is next to it, in `conda/` (`--split`).
 * **ffmpeg/** converts videos with a stock static ffmpeg, including H.265 and AV1. The binary is 80 MB; the
   page fetches the 8 to 10 MB that it uses.
+* **luajit/** runs Lua programs with the JIT compiler of a stock LuaJIT, and shows the x86 code that it writes
+  next to the WebAssembly made from it.
+* **torch/** trains small networks with PyTorch. The page starts from a snapshot taken after `import torch`.
 
-`conda.html` and `ffmpeg/` need a web server (`python3 -m http.server -d demo`).
+`conda.html`, `ffmpeg/` and `torch/` need a web server (`python3 -m http.server -d demo`).
 
 ## Building
 

@@ -1,0 +1,339 @@
+<style>
+:root { color-scheme: dark; --ground: #14161b; --panel: #1a1d24; --ink: #d9dce1; --soft: #98a0ad; --line: #2c313b; --leaf: #8fbf6a; --amber: #e0b45c; --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.55 system-ui, sans-serif; }
+main { max-width: 1320px; margin: auto; padding: clamp(20px, 3vw, 40px) clamp(16px, 3vw, 32px) 64px; display: grid; gap: 22px; }
+h1 { margin: 0; font-weight: 650; font-size: clamp(26px, 3.4vw, 38px); line-height: 1.15; letter-spacing: -.02em; text-wrap: balance; }
+h2 { margin: 0; font-size: 15px; font-weight: 650; }
+p { margin: 0; color: var(--soft); max-width: 76ch; }
+a { color: inherit; }
+header { display: grid; gap: 10px; }
+.work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; }
+.side { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; min-height: 40px; }
+canvas { display: block; width: 100%; aspect-ratio: 320 / 200; border-radius: 8px; background: #000; image-rendering: pixelated; touch-action: none; cursor: crosshair; }
+textarea { display: block; width: 100%; height: 100%; min-height: 380px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: 13px/1.5 var(--mono); resize: vertical; white-space: pre; overflow: auto; tab-size: 2; }
+.editor { grid-template-rows: auto minmax(0, 1fr) auto; align-content: stretch; }
+button, select { padding: 7px 14px; border: 1px solid var(--line); border-radius: 7px; background: #252a34; color: var(--ink); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+button:hover, select:hover { filter: brightness(1.12); }
+button:disabled { opacity: .5; cursor: default; }
+:is(button, select, textarea, a, pre):focus-visible, .jit label:has(:focus-visible) { outline: 2px solid var(--amber); outline-offset: 2px; }
+.jit { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.jit legend { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.jit label { position: relative; padding: 9px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer; font-weight: 600; }
+.jit input { position: absolute; opacity: 0; }
+.jit b { display: block; font-size: 24px; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.jit label:has(:checked) { border-color: var(--leaf); background: #1f281d; }
+#state { min-height: 1.55em; color: var(--ink); overflow-wrap: anywhere; }
+#state.bad, #error { color: #f0857d; }
+#error { font: 13px/1.5 var(--mono); overflow-wrap: anywhere; }
+#said { max-height: 120px; }
+.layers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto auto auto; gap: 4px 14px; }
+.layer { display: grid; grid-row: span 3; grid-template-rows: subgrid; min-width: 0; }
+.layer p { font-size: 13px; min-height: 1.55em; }
+pre { margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font: 12px/1.55 var(--mono); overflow: auto; tab-size: 4; }
+.layer pre { height: 460px; }
+.loop { color: var(--leaf); font-weight: 700; }
+#line { font: 13px/1.5 var(--mono); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 200px; }
+footer { font-size: 13px; color: var(--soft); }
+[hidden] { display: none !important; }
+@media (max-width: 900px) { .work, .layers { grid-template-columns: minmax(0, 1fr); } .layers { grid-template-rows: none; } .layer { grid-template-rows: auto auto auto; margin-bottom: 14px; } .picture { order: -1; } .layer pre { height: 300px; } textarea { min-height: 320px; } }
+</style>
+<main>
+<header>
+<h1>LuaJIT thinks this is an x86 machine</h1>
+<p>This is the Linux program from conda-forge, unmodified. Its JIT compiler writes x86-64 machine code while your Lua runs. <a href="https://github.com/peterspackman/waself">waself</a> turns that into WebAssembly, and your browser compiles it for the processor you really have.</p>
+</header>
+<section class="work">
+<div class="side editor">
+<div class="bar">
+<label for="example">Example</label>
+<select id="example"></select>
+<button type="button" id="pause">Pause</button>
+<button type="button" id="restart" hidden>Restart LuaJIT</button>
+</div>
+<textarea id="code" aria-label="Lua program" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+<div id="error" role="alert" hidden></div>
+</div>
+<div class="side picture">
+<canvas id="view" width="320" height="200" role="img" aria-label="What the Lua program draws"></canvas>
+<fieldset class="jit"><legend>JIT compiler</legend>
+<label><input type="radio" name="jit" value="on" checked> JIT on <b id="on">&ndash;</b></label>
+<label><input type="radio" name="jit" value="off"> JIT off <b id="off">&ndash;</b></label>
+</fieldset>
+<div id="state" role="status">Starting&hellip;</div>
+<pre id="said" tabindex="0" aria-label="Printed by the program" hidden></pre>
+</div>
+</section>
+<section class="side">
+<div class="bar">
+<label for="trace">Compiled trace</label>
+<select id="trace" disabled><option>none yet</option></select>
+<span id="line"></span>
+</div>
+<div class="layers">
+<div class="layer"><h2>LuaJIT's intermediate code</h2><p id="ir-about"></p><pre id="ir" tabindex="0"></pre></div>
+<div class="layer"><h2>x86-64, written by LuaJIT</h2><p id="x86-about"></p><pre id="x86" tabindex="0"></pre></div>
+<div class="layer"><h2>WebAssembly, translated by waself</h2><p id="wasm-about"></p><pre id="wasm" tabindex="0"></pre></div>
+</div>
+</section>
+<footer>Everything runs in this page. <a href="../sources.html">Sources and licenses</a></footer>
+</main>
+<script>
+/*WAT*/
+const EXAMPLES = /*EXAMPLES*/null;
+
+(async () => {
+  for (const n of [...document.body.childNodes]) if (n.nodeType !== 1) n.remove();
+  const config = JSON.parse($('config').textContent), enc = new TextEncoder(), dec = new TextDecoder(), W = 320, H = 200;
+  const g = $('view').getContext('2d', { alpha: false });
+  const say = (s, bad) => { $('state').textContent = s; $('state').classList.toggle('bad', !!bad); };
+
+  // One command at a time. `waiting`: since when a frame is being drawn.
+  let post = () => {}, ready = false, waiting = 0, todo = [], loaded = false, paused = false, began = 0, held = 0, due = 0, ended = false;
+  // Milliseconds into the animation: of the last frame, and where it stands still.
+  let last = 0, at = null;
+  const mouse = { x: W / 2, y: H / 2, down: 0 };
+  const send = s => post({ input: enc.encode(s + '\n') });
+  const tick = () => {
+    due = 0;
+    if (!ready || waiting || ended) return;
+    for (const f of todo.splice(0)) f();
+    if (!loaded || paused) return;
+    waiting = performance.now();
+    last = at ?? waiting - began;
+    send(`frame ${(last / 1000).toFixed(4)} ${mouse.x} ${mouse.y} ${mouse.down}`);
+  };
+  const soon = () => { due ||= requestAnimationFrame(tick); };
+  const later = f => { todo.push(f); soon(); };
+
+  // ---- times. Frames differ in how much work they are, so after a switch the animation stands still,
+  // and the same frame is measured with and without the JIT.
+  const mode = () => document.querySelector('[name=jit]:checked').value;
+  let recent = [], current = 'on', shown = 0, still = 0, before = null, pair = null;
+  const median = l => l.length ? [...l].sort((a, b) => a - b)[l.length >> 1] : null;
+  const ms = x => x === null ? '\u2013' : `${x < 10 ? x.toFixed(1) : Math.round(x)} ms`;
+  const tell = force => {
+    if (!force && performance.now() - shown < 250) return;
+    shown = performance.now();
+    const other = current === 'on' ? 'off' : 'on';
+    $(current).textContent = ms(median(recent));
+    $(other).textContent = ms(pair ? pair[other] : before);
+    if (ended || !$('error').hidden) return;
+    const x = pair && pair.off / pair.on;
+    say(pair ? `Same frame: ${ms(pair.on)} with the JIT, ${ms(pair.off)} without. That is ${x < 10 ? x.toFixed(1) : Math.round(x)}\u00d7.` : still ? 'Measuring the same frame\u2026' : current === 'on' ? 'Switch the JIT off to compare.' : 'Switch the JIT on to compare.');
+  };
+  const timed = x => {
+    recent.push(x);
+    if (recent.length > 7) recent.shift();
+    // With the JIT, the first frames are for compiling.
+    if (still && !--still && before !== null) pair = { [current]: median(recent), [current === 'on' ? 'off' : 'on']: before };
+    if (!still && at !== null) { began = performance.now() - at; at = null; }
+    tell(still === 0 && pair !== null && recent.length < 7);
+  };
+  const fresh = () => { recent = []; pair = before = at = null; still = 0; };
+  const jit = () => later(() => {
+    if (mode() === current) return;
+    before = median(recent);
+    recent = [];
+    pair = null;
+    at = last;
+    current = mode();
+    still = current === 'on' ? 30 : 2;
+    clear();
+    tell(true);
+    send('jit ' + current);
+  });
+
+  // ---- traces
+  let traces = new Map(), modules = [], chosen = 0, asked = false, drawn = '', source = '';
+  const clear = () => { traces = new Map(); modules = []; chosen = 0; asked = false; show(); };
+  const heardTraces = text => {
+    let t = null, part = null;
+    for (const l of text.split('\n')) {
+      const m = /^---- TRACE (?:(\d+) )?(\w+) ?(.*)$/.exec(l);
+      if (!m) { if (part && l) part.push(l); continue; }
+      const [, no, what, rest] = m;
+      part = null;
+      if (what === 'flush') traces.clear();
+      else if (what === 'start') {
+        const s = /^(?:(\d+)\/(\S+) )?(.*)$/.exec(rest), at = /:(\d+)$/.exec(s[3]);
+        t = { no: +no, from: s[1], line: at ? +at[1] : 0, where: s[3], ir: [], x86: [], link: '' };
+      } else if (!t) continue;
+      else if (what === 'IR') part = t.ir;
+      else if (what === 'mcode') { part = t.x86; t.size = +rest; }
+      else if (what === 'stop') { t.link = rest.replace('-> ', ''); if (t.x86.length) traces.set(t.no, t); t = null; }
+      else if (what === 'abort') t = null;
+    }
+    show();
+  };
+  // As first translated. Later, waself makes one function of a trace and what follows its exits.
+  const translated = t => {
+    const name = 'f' + t.x86[0].split(' ')[0].replace(/^0+/, ''), l = modules.filter(m => m.names.has(name));
+    if (!l.length) return null;
+    const m = l[0];
+    if (!m.lines) try { m.lines = wat(m.bytes, name); } catch (e) { m.lines = [[0, e.message]]; }
+    return { lines: m.lines, m, last: l[l.length - 1], times: l.length };
+  };
+  // The trace whose function has this one inside.
+  const around = t => {
+    for (let n = 0; t && n < 100; n++) { t = traces.get(+t.from); if (t && translated(t)) return t; }
+    return null;
+  };
+  const fill = (id, lines, mark) => {
+    const el = $(id);
+    let first = null;
+    el.replaceChildren(...lines.map(l => {
+      const s = document.createElement('span');
+      s.textContent = l + '\n';
+      if (mark.test(l)) { s.className = 'loop'; first ||= s; }
+      return s;
+    }));
+    // Loops can be nested deeply.
+    el.scrollLeft = first ? first.getBoundingClientRect().width * /^ */.exec(first.textContent)[0].length / (first.textContent.length - 1) : 0;
+    el.scrollTop = first ? Math.max(0, first.offsetTop - el.offsetTop - 50) : 0;
+  };
+  const show = () => {
+    const l = [...traces.values()];
+    if (!asked || !traces.has(chosen)) chosen = (l.find(t => t.link === 'loop') || l[0] || { no: 0 }).no;
+    const t = traces.get(chosen), w = t && translated(t), key = JSON.stringify([l.map(t => [t.no, t.link, t.where]), chosen, t && t.x86, w && w.last.id]);
+    if (key === drawn) return;
+    drawn = key;
+    $('trace').disabled = !l.length;
+    $('trace').replaceChildren(...l.length ? l.map(t => new Option(`${t.no}: ${t.from ? `from an exit of ${t.from},` : t.link === 'loop' ? 'loop,' : 'code,'} line ${t.line || '?'}`, t.no, false, t.no === chosen)) : [new Option(current === 'off' ? 'the JIT is off' : 'none yet')]);
+    const text = t && t.line && /^program\.lua:/.test(t.where) ? (source.split('\n')[t.line - 1] || '').trim() : '';
+    $('line').textContent = text;
+    fill('ir', t ? t.ir : [], /-- LOOP --/);
+    fill('x86', t ? t.x86 : [], /^->LOOP/);
+    fill('wasm', w ? w.lines.map(([d, s]) => '  '.repeat(d) + s) : [], /^ *loop/);
+    const count = t && t.x86.filter(l => !l.startsWith('->')).length;
+    $('ir-about').textContent = t ? `${t.ir.filter(l => !l.includes('LOOP')).length} instructions` : '';
+    $('x86-about').textContent = t ? `${count} instructions, ${t.size} bytes` : '';
+    const home = t && !w && around(t), KB = n => (n / 1e3).toFixed(1) + ' KB';
+    $('wasm-about').textContent = !t ? '' : w ? `${w.lines.length} instructions. Translated in ${w.m.lift.toFixed(1)} ms, compiled in ${w.m.compile.toFixed(1)} ms${w.times > 1 ? `. Since then, other traces joined this function: module ${KB(w.m.bytes.length)}, now ${KB(w.last.bytes.length)}` : ''}`
+      : home ? `Part of the function of trace ${home.no}, because it continues there.` : 'This trace has not been entered from outside yet, so it has no function of its own.';
+  };
+  $('trace').onchange = e => { chosen = +e.target.value; asked = true; show(); };
+
+  // ---- what the driver says: see driver.lua
+  let rest = new Uint8Array(0), printed = '';
+  const print = s => {
+    printed = (printed + s).slice(-4000);
+    $('said').hidden = !printed;
+    $('said').textContent = printed;
+    $('said').scrollTop = 1e9;
+  };
+  const message = (kind, text) => {
+    if (kind === 'F') {
+      waiting = 0;
+      $('restart').hidden = true;
+      timed(+text);
+      soon();
+    } else if (kind === 'T') heardTraces(text);
+    else if (kind === 'R') {
+      if (!ready) { ready = true; begin(); }
+      else { loaded = true; began = performance.now(); soon(); }
+    } else if (kind === 'E') {
+      waiting = 0;
+      loaded = false;
+      $('error').textContent = text;
+      $('error').hidden = false;
+      say('The program has an error.', true);
+      soon();
+    }
+  };
+  const heard = b => {
+    const all = new Uint8Array(rest.length + b.length);
+    all.set(rest);
+    all.set(b, rest.length);
+    let p = 0;
+    while (p < all.length) {
+      const at = all.indexOf(1, p);
+      if (at !== p) { print(dec.decode(all.subarray(p, at < 0 ? all.length : at))); if (at < 0) { p = all.length; break; } p = at; }
+      const nl = all.indexOf(10, p);
+      if (nl < 0) break;
+      const n = +dec.decode(all.subarray(p + 2, nl));
+      if (nl + 1 + n > all.length) break;
+      message(String.fromCharCode(all[p + 1]), dec.decode(all.subarray(nl + 1, nl + 1 + n)));
+      p = nl + 1 + n;
+    }
+    rest = all.slice(p);
+  };
+
+  const begin = () => later(() => {
+    source = $('code').value;
+    loaded = false;
+    $('error').hidden = true;
+    printed = '';
+    print('');
+    fresh();
+    clear();
+    tell(true);
+    post({ put: { name: 'program.lua', data: enc.encode(source) } });
+    send('jit ' + current);
+    send('run');
+  });
+
+  const start = () => ({ args: ['/opt/driver.lua'], stdin: null, tty: false, rows: 24, cols: 80 });
+  const again = () => {
+    ready = loaded = ended = false;
+    waiting = 0;
+    rest = new Uint8Array(0);
+    todo = [];
+    $('restart').hidden = true;
+    say('Starting\u2026');
+    post({ again: start() });
+  };
+  $('restart').onclick = again;
+  setInterval(() => {
+    if (!waiting || performance.now() - waiting < 4000) return;
+    $('restart').hidden = false;
+    say('This frame is taking long. Edit the program and restart LuaJIT, or wait.', true);
+  }, 500);
+
+  // ---- controls
+  for (const n of Object.keys(EXAMPLES)) $('example').add(new Option(n[0].toUpperCase() + n.slice(1), n));
+  const pick = () => { $('code').value = EXAMPLES[$('example').value]; $('code').scrollTop = 0; };
+  pick();
+  $('example').onchange = () => { pick(); if (ended) again(); else if (ready) begin(); };
+  let typing;
+  $('code').oninput = () => { clearTimeout(typing); typing = setTimeout(() => { if (ended) again(); else if (ready) begin(); }, 500); };
+  document.querySelectorAll('[name=jit]').forEach(r => { r.onchange = () => { if (ready && !ended) jit(); else current = mode(); }; });
+  $('pause').onclick = () => {
+    paused = !paused;
+    $('pause').textContent = paused ? 'Resume' : 'Pause';
+    if (paused) held = performance.now();
+    else began += performance.now() - held;
+    soon();
+  };
+  const point = e => {
+    const r = $('view').getBoundingClientRect(), to = (v, n) => Math.max(0, Math.min(n - 1, Math.floor(v * n)));
+    mouse.x = to((e.clientX - r.left) / r.width, W);
+    mouse.y = to((e.clientY - r.top) / r.height, H);
+  };
+  $('view').onpointermove = point;
+  $('view').onpointerdown = e => { $('view').setPointerCapture(e.pointerId); point(e); mouse.down = 1; };
+  $('view').onpointerup = $('view').onpointercancel = () => { mouse.down = 0; };
+
+  let id = 0;
+  try {
+    if (typeof WebAssembly !== 'object' || typeof DecompressionStream !== 'function') throw new Error('this browser is too old');
+    post = machine(m => {
+      if (m.out) { post({ shown: m.out.length }); heard(m.out); }
+      else if (m.frame) g.putImageData(new ImageData(new Uint8ClampedArray(m.frame.buffer, m.frame.byteOffset + 24, W * H * 4), W, H), 0, 0);
+      else if (m.module) { modules.push({ ...m.module, id: ++id, names: new Set(wat(m.module.bytes)) }); if (modules.length > 500) modules.shift(); show(); }
+      else if (m.failed) { ended = true; say('Failed to start: ' + m.failed, true); }
+      else if ('exit' in m) {
+        ended = true;
+        waiting = 0;
+        $('restart').hidden = false;
+        say(`LuaJIT has ended, with status ${m.exit}. ${m.error ? m.error.split('\n')[0] : ''}`, true);
+      }
+    });
+    const { parts, translator, small, fetch, build } = config, bytes = await load(config);
+    post({ start: { parts, translator, small, fetch, build, watchCode: true, base: location.href.replace(/#.*/, ''), ...start() }, bytes }, [bytes.buffer]);
+  } catch (e) {
+    say('Failed to start: ' + e.message, true);
+  }
+})();
+</script>

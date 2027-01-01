@@ -1,0 +1,243 @@
+<style>
+:root { color-scheme: dark; --ground: #14161b; --panel: #1a1d24; --ink: #d9dce1; --soft: #98a0ad; --line: #2c313b; --one: #ee8f5c; --two: #5aa9e6; --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.55 system-ui, sans-serif; }
+main { max-width: 1320px; margin: auto; padding: clamp(20px, 3vw, 40px) clamp(16px, 3vw, 32px) 64px; display: grid; gap: 22px; }
+h1 { margin: 0; font-weight: 650; font-size: clamp(26px, 3.4vw, 38px); line-height: 1.15; letter-spacing: -.02em; text-wrap: balance; }
+p { margin: 0; color: var(--soft); max-width: 76ch; }
+a { color: inherit; }
+header { display: grid; gap: 10px; }
+.work { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 22px; }
+.side { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.editor { grid-template-rows: auto minmax(0, 1fr); align-content: stretch; }
+.bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; min-height: 40px; }
+canvas { display: block; width: 100%; border-radius: 8px; background: var(--panel); }
+#view { aspect-ratio: 1; max-height: 520px; object-fit: contain; }
+#loss { height: 110px; }
+textarea { display: block; width: 100%; height: 100%; min-height: 560px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: 13px/1.5 var(--mono); resize: vertical; white-space: pre; overflow: auto; tab-size: 4; }
+button, select { padding: 7px 14px; border: 1px solid var(--line); border-radius: 7px; background: #252a34; color: var(--ink); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+#run { background: #ee8f5c; border-color: #ee8f5c; color: #1b120c; }
+button:hover, select:hover { filter: brightness(1.1); }
+button:disabled { opacity: .45; cursor: default; filter: none; }
+:is(button, select, textarea, a, pre):focus-visible { outline: 2px solid var(--two); outline-offset: 2px; }
+#state { min-height: 1.55em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#state.bad { color: #f0857d; }
+progress { width: 100%; height: 6px; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: var(--line); }
+progress::-webkit-progress-bar { background: var(--line); }
+progress::-webkit-progress-value { background: var(--one); }
+progress::-moz-progress-bar { background: var(--one); }
+pre { margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font: 13px/1.5 var(--mono); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; }
+footer { font-size: 13px; color: var(--soft); }
+[hidden] { display: none !important; }
+@media (max-width: 900px) { .work { grid-template-columns: minmax(0, 1fr); } .picture { order: -1; } textarea { min-height: 340px; } }
+</style>
+<main>
+<header>
+<h1>PyTorch, training in this page</h1>
+<p>This is the Linux build of PyTorch from conda-forge, unmodified: CPython, libtorch and OpenBLAS, x86-64 machine code that <a href="https://github.com/peterspackman/waself">waself</a> translated to WebAssembly. Edit the program and run it. There is no server behind it.</p>
+</header>
+<section class="work">
+<div class="side editor">
+<div class="bar">
+<label for="example">Example</label>
+<select id="example"></select>
+<button type="button" id="run" disabled>Run</button>
+<button type="button" id="stop" disabled>Stop</button>
+</div>
+<textarea id="code" aria-label="Python program" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+</div>
+<div class="side picture">
+<div id="state" role="status">Starting&hellip;</div>
+<progress id="progress" max="1" value="0" aria-label="Loading"></progress>
+<canvas id="view" role="img" aria-label="What the network has learned so far" hidden></canvas>
+<canvas id="loss" role="img" aria-label="Loss at each step, on a logarithmic scale" hidden></canvas>
+<pre id="text" tabindex="0" aria-label="Text from the model" hidden></pre>
+<pre id="said" tabindex="0" aria-label="Printed by the program" hidden></pre>
+</div>
+</section>
+<footer>Everything runs on your computer. In a program, <code>show(step=, loss=, points=, labels=, grid=, line=, text=)</code> draws. <a href="licenses.html">Sources and licenses</a></footer>
+</main>
+<script>
+const EXAMPLES = /*EXAMPLES*/null;
+const NAMES = { spiral: 'Two spirals', curve: 'Fit a curve', gpt: 'GPT, from scratch', write: 'GPT, trained', autograd: 'Tensors and gradients' };
+
+(async () => {
+  for (const n of [...document.body.childNodes]) if (n.nodeType !== 1) n.remove();
+  const config = JSON.parse($('config').textContent), enc = new TextEncoder(), dec = new TextDecoder();
+  const say = (s, bad) => { $('state').textContent = s; $('state').classList.toggle('bad', !!bad); };
+  const MB = n => (n / 1e6).toFixed(0);
+  let post = () => {}, ready = false, running = false, ended = false, began = 0, queued = false, fetching = false;
+
+  // ---- pictures
+  let now = {}, losses = [], due = 0;
+  const fresh = () => { now = {}; losses = []; printed = ''; rest = new Uint8Array(0); ['view', 'loss', 'text', 'said'].forEach(i => { $(i).hidden = true; }); };
+  const sized = c => {
+    const r = c.getBoundingClientRect(), k = devicePixelRatio || 1, w = Math.round(r.width * k), h = Math.round(r.height * k);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    const g = c.getContext('2d');
+    g.setTransform(k, 0, 0, k, 0, 0);
+    g.clearRect(0, 0, r.width, r.height);
+    return [g, r.width, r.height];
+  };
+  const ONE = [238, 143, 92], TWO = [90, 169, 230], BACK = [26, 29, 36], LIMIT = 1.1;
+  const css = c => `rgb(${c})`;
+  const draw = () => {
+    due = 0;
+    const { points, labels, grid, line, text } = now;
+    $('view').hidden = !(points || grid || line);
+    if (!$('view').hidden) {
+      const [g, w, h] = sized($('view')), side = Math.min(w, h), x0 = (w - side) / 2, y0 = (h - side) / 2;
+      const X = x => x0 + (x / LIMIT + 1) / 2 * side, Y = y => y0 + (1 - y / LIMIT) / 2 * side;
+      if (grid) {
+        const n = Math.round(Math.sqrt(grid.length)), im = new ImageData(n, n);
+        grid.slice(0, n * n).forEach((p, i) => {
+          const to = p > .5 ? TWO : ONE, k = .12 + .5 * Math.min(1, Math.abs(p - .5) * 2), at = 4 * ((n - 1 - Math.floor(i / n)) * n + i % n);
+          for (let c = 0; c < 3; c++) im.data[at + c] = BACK[c] + (to[c] - BACK[c]) * k;
+          im.data[at + 3] = 255;
+        });
+        const o = new OffscreenCanvas(n, n);
+        o.getContext('2d').putImageData(im, 0, 0);
+        g.imageSmoothingEnabled = true;
+        g.drawImage(o, x0, y0, side, side);
+      }
+      if (points) for (let i = 0; i < points.length / 2; i++) {
+        g.beginPath();
+        g.arc(X(points[2 * i]), Y(points[2 * i + 1]), Math.max(2, side / 130), 0, 7);
+        g.fillStyle = css(labels ? labels[i] ? TWO : ONE : TWO);
+        g.fill();
+        g.lineWidth = 1;
+        g.strokeStyle = css(BACK);
+        g.stroke();
+      }
+      if (line) {
+        g.beginPath();
+        for (let i = 0; i < line.length; i += 2) g.lineTo(X(line[i]), Y(line[i + 1]));
+        g.lineWidth = 3;
+        g.lineJoin = 'round';
+        g.strokeStyle = css(ONE);
+        g.stroke();
+      }
+    }
+    $('loss').hidden = losses.length < 2;
+    if (losses.length > 1) {
+      const [g, w, h] = sized($('loss')), l = losses.map(([s, v]) => [s, Math.log10(Math.max(v, 1e-9))]);
+      const lo = Math.min(...l.map(x => x[1])), hi = Math.max(...l.map(x => x[1])), end = l.at(-1)[0] || 1, top = 26, low = h - 10;
+      g.beginPath();
+      for (const [s, v] of l) g.lineTo(12 + s / end * (w - 24), low - (v - lo) / (hi - lo || 1) * (low - top));
+      g.lineWidth = 2;
+      g.strokeStyle = css(TWO);
+      g.stroke();
+      g.fillStyle = '#98a0ad';
+      g.font = '12px system-ui, sans-serif';
+      g.textAlign = 'left';
+      g.fillText(`loss ${losses.at(-1)[1].toPrecision(3)}`, 12, 17);
+      g.textAlign = 'right';
+      g.fillText(`step ${losses.at(-1)[0]}`, w - 12, 17);
+    }
+    $('text').hidden = !text;
+    if (text) $('text').textContent = text;
+  };
+  const soon = () => { due ||= requestAnimationFrame(draw); };
+  addEventListener('resize', soon);
+
+  // ---- what the program says: see driver.py
+  let rest = new Uint8Array(0), printed = '';
+  const heard = b => {
+    const all = new Uint8Array(rest.length + b.length);
+    all.set(rest);
+    all.set(b, rest.length);
+    if (fetching && running) { fetching = false; say('Running\u2026'); }
+    let p = 0, some = '';
+    for (let nl; (nl = all.indexOf(10, p)) >= 0; p = nl + 1) {
+      if (all[p] === 0x1e) finished();
+      else if (all[p] === 0x1f) {
+        try {
+          const m = JSON.parse(dec.decode(all.subarray(p + 1, nl)));
+          if (typeof m.loss === 'number') losses.push([m.step ?? losses.length, m.loss]);
+          Object.assign(now, m);
+          soon();
+        } catch { /* NaN, perhaps */ }
+      } else some += dec.decode(all.subarray(p, nl + 1));
+    }
+    rest = all.slice(p);
+    if (some) {
+      const el = $('said'), end = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
+      printed = (printed + some).slice(-20000);
+      el.hidden = false;
+      el.textContent = printed;
+      if (end) el.scrollTop = 1e9;
+    }
+  };
+  const finished = () => {
+    running = false;
+    say(`Done in ${((performance.now() - began) / 1000).toFixed(1)} s.`);
+    buttons();
+  };
+  const buttons = () => { $('run').disabled = !ready || running; $('stop').disabled = !running; };
+  const run = () => {
+    if (!ready || running) return;
+    fresh();
+    running = true;
+    began = performance.now();
+    say('Running\u2026');
+    buttons();
+    const b = enc.encode($('code').value);
+    post({ input: enc.encode(b.length + '\n') });
+    post({ input: b });
+  };
+  const start = () => ({ args: [], stdin: null, tty: false, rows: 24, cols: 80 });
+  const again = () => {
+    ready = running = ended = false;
+    buttons();
+    say('Starting again\u2026');
+    post({ again: start() });
+  };
+  $('run').onclick = run;
+  $('stop').onclick = again;
+  $('code').onkeydown = e => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); }
+    if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); document.execCommand('insertText', false, '    '); }
+  };
+  for (const n of Object.keys(EXAMPLES)) $('example').add(new Option(NAMES[n] || n, n));
+  const pick = () => { $('code').value = EXAMPLES[$('example').value]; $('code').scrollTop = 0; };
+  pick();
+  $('example').onchange = () => { pick(); if (running) { queued = true; again(); } else run(); };
+
+  let first = true;
+  const began0 = performance.now();
+  try {
+    if (typeof WebAssembly !== 'object' || typeof DecompressionStream !== 'function') throw new Error('this browser is too old');
+    post = machine(m => {
+      if (m.out) { post({ shown: m.out.length }); if (ready) heard(m.out); }
+      else if (m.of) {
+        $('progress').value = .8 * m.got / m.of;
+        say(m.got < m.of ? `Downloading PyTorch: ${MB(m.got)} of ${MB(m.of)} MB` : 'Unpacking\u2026');
+      } else if (m.unpacked && first) { if ($('progress').value >= .8) $('progress').value = .8 + .2 * m.unpacked; }
+      else if (m.part && running) {
+        fetching = true;
+        say(/shakespeare/.test(m.part) ? `Loading ${/\.pt/.test(m.part) ? 'the trained model' : 'Shakespeare'}\u2026` : `Running\u2026 This uses a part of PyTorch that isn't in the page yet: loading ${m.part.split('/').pop().replace(/-[0-9a-f]{8}(\.\d+)?$/, '')}. This can take a while.`);
+      }
+      else if (m.started) {
+        ready = true;
+        $('progress').hidden = true;
+        say(first ? `PyTorch is ready, after ${((performance.now() - began0) / 1000).toFixed(1)} s.` : 'Ready.');
+        buttons();
+        if (first || queued) run();
+        first = queued = false;
+      } else if (m.notice) say(m.notice, true);
+      else if (m.failed) { ended = true; ready = running = false; buttons(); say('Failed: ' + m.failed, true); }
+      else if ('exit' in m) {
+        ready = running = false;
+        buttons();
+        say(`Python has ended, with status ${m.exit}. ${m.error ? m.error.split('\n')[0] : ''}`, true);
+        $('stop').disabled = false;
+        $('stop').textContent = 'Restart';
+      }
+    });
+    const { translator, small, fetch, state, apart } = config, bytes = await load(config);
+    post({ start: { parts: [], translator, small, fetch, state, apart, base: location.href.replace(/#.*/, ''), ...start() }, bytes }, [bytes.buffer]);
+  } catch (e) {
+    say('Failed to start: ' + e.message, true);
+  }
+})();
+</script>

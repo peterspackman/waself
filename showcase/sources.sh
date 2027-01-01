@@ -7,6 +7,7 @@ b=showcase/build
 rm -rf demo/licenses
 mkdir -p demo/licenses
 cp LICENSE demo/licenses/waself.txt
+cat showcase/luajit/build/*/info/licenses/* > demo/licenses/luajit.txt
 for l in GPL-2 GPL-3 LGPL-2.1 LGPL-3; do cp $b/root/usr/share/common-licenses/$l demo/licenses/$l.txt; done
 # Samples have no directory. Some packages have files in /lib, which is /usr/lib.
 rows=$(cat "$@" | sed 's|^[^/]*$|/usr/bin/&|' | awk -F'\t' '
@@ -33,6 +34,10 @@ table { border-collapse: collapse; font-size: 14px; } td { padding: 2px 16px 2px
 <p>ffmpeg 7.1.6, built from Debian's source as a static Linux program, GPL (<a href="licenses/GPL-2.txt">version 2</a> or <a href="licenses/GPL-3.txt">later</a>). <a href="https://github.com/peterspackman/waself/releases/tag/ffmpeg-7.1.6">Program, source of everything in it, build script and copyright notices</a>.</p>
 <h2>micromamba</h2>
 <p>micromamba 2.10.0 <a href="https://anaconda.org/conda-forge/micromamba">from conda-forge</a>, BSD 3-Clause. <a href="https://github.com/mamba-org/mamba">Source</a>, <a href="https://github.com/conda-forge/micromamba-feedstock">build recipe</a>.</p>
+<h2>LuaJIT</h2>
+<p>LuaJIT 2.1.1744318430 <a href="https://anaconda.org/conda-forge/luajit">from conda-forge</a>, <a href="licenses/luajit.txt">MIT</a>. <a href="https://github.com/LuaJIT/LuaJIT">Source</a>, <a href="https://github.com/conda-forge/luajit-feedstock">build recipe</a>.</p>
+<h2>PyTorch</h2>
+<p>PyTorch 2.15.0, Python and what they need, from conda-forge: <a href="torch/licenses.html">packages and licenses</a>.</p>
 <h2>Ubuntu packages</h2>
 <p>License texts: <a href="licenses/GPL-2.txt">GPL-2</a>, <a href="licenses/GPL-3.txt">GPL-3</a>, <a href="licenses/LGPL-2.1.txt">LGPL-2.1</a>, <a href="licenses/LGPL-3.txt">LGPL-3</a>.</p>
 <table>
