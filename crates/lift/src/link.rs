@@ -40,6 +40,15 @@ pub struct Bundle {
     pub names: bool,
     /// Bit 0: report AVX2 and FMA. Bit 1: trace system calls. Bit 2: stress test. `LAZY`. `EXACT`.
     pub features: u32,
+    /// With `LAZY`: functions of other files to translate as well, as recorded in a run. By `file_key`;
+    /// addresses are relative to the load address.
+    pub used: HashMap<(u32, u32), Vec<u32>>,
+    /// Contents of `Kind::Far` files of which recorded functions are translated.
+    pub away: HashMap<usize, Vec<u8>>,
+}
+/// Recognizes a file: its length, and a hash of the start, which has the build ID. As in web/engine.js.
+pub fn file_key(b: &[u8]) -> (u32, u32) {
+    (b.len() as u32, b.iter().take(1 << 16).fold(0x811c_9dc5, |h, &c| (h ^ c as u32).wrapping_mul(0x0100_0193)))
 }
 /// Only `program` is translated in advance.
 pub const LAZY: u32 = 8;
@@ -515,9 +524,19 @@ pub fn build(kernel: &[u8], b: &Bundle, progress: &(dyn Fn(usize, usize) + Sync)
     let up = |x: u64| x.div_ceil(PAGE as u64) * PAGE as u64;
     let mut heads: Vec<(usize, &[u8], elf::Header)> = vec![];
     let some = (b.features & LAZY != 0).then(|| first(b));
-    for (i, f) in b.files.iter().enumerate().filter(|(i, _)| some.as_ref().is_none_or(|s| s.contains(i))) {
-        if let Kind::File(d) = &f.kind {
+    // Files of which only the recorded functions are translated.
+    let mut partial: HashMap<usize, &[u32]> = HashMap::default();
+    for (i, f) in b.files.iter().enumerate() {
+        let data = if let Kind::File(d) = &f.kind { Some(d) } else { b.away.get(&i) };
+        if let Some(d) = data {
+            let whole = some.as_ref().is_none_or(|s| s.contains(&i));
             if elf::is_elf(d) {
+                if !whole {
+                    match b.used.get(&file_key(d)) {
+                        Some(u) => partial.insert(i, u),
+                        None => continue,
+                    };
+                }
                 match check(d).and_then(|_| elf::header(d)) {
                     Ok(h) => heads.push((i, d, h)),
                     Err(e) if f.path == b.program => return Err(format!("{}: {e}", String::from_utf8_lossy(&f.path))),
@@ -537,8 +556,9 @@ pub fn build(kernel: &[u8], b: &Bundle, progress: &(dyn Fn(usize, usize) + Sync)
     let mut images: Vec<(usize, Image)> = vec![];
     for (i, d, h) in heads {
         let base = if h.pie {
-            let a = next;
-            next = up(a + h.hi);
+            // With a larger alignment, glibc reserves that much more.
+            let a = next.next_multiple_of(h.align);
+            next = up(a + h.hi) + if h.align > PAGE as u64 { h.align } else { 0 };
             a as u32
         } else {
             0
@@ -561,11 +581,33 @@ pub fn build(kernel: &[u8], b: &Bundle, progress: &(dyn Fn(usize, usize) + Sync)
     let body0 = f0 + 1 + HELPERS;
 
     let mut starts: Vec<Vec<Start>> = images.iter().map(|(_, im)| find::functions(im)).collect();
+    let full: Vec<(usize, Vec<Start>)> = images.iter().enumerate().filter(|(_, (i, _))| partial.contains_key(i)).map(|(k, _)| (k, starts[k].clone())).collect();
     if !b.everything {
         find::prune(&images, &mut starts);
     }
     resolve(&mut images);
+    // Of all functions, since those that are translated later must agree.
+    for (k, s) in full {
+        starts[k] = s;
+    }
     let mut sigs = signatures(&images, &starts);
+    let mut known: Vec<Option<HashMap<u32, Sig>>> = images.iter().map(|_| None).collect();
+    for (k, (i, _)) in images.iter().enumerate() {
+        let Some(used) = partial.get(i) else { continue };
+        known[k] = Some(starts[k].iter().map(|s| s.pc).zip(sigs[k].iter().copied()).collect());
+        apart(&mut starts[k]);
+        let roots: HashMap<u32, usize> = starts[k].iter().enumerate().flat_map(|(n, s)| s.roots.iter().map(move |&r| (r, n))).collect();
+        let mut keep = vec![false; starts[k].len()];
+        for a in used.iter().map(|a| a.wrapping_add(images[k].1.base)) {
+            if let Some(n) = holder(&starts[k], &roots, a) {
+                keep[n] = true;
+            }
+        }
+        let mut it = keep.iter();
+        starts[k].retain(|_| *it.next().unwrap());
+        let mut it = keep.iter();
+        sigs[k].retain(|_| *it.next().unwrap());
+    }
     let mut n = 0;
     let mut firsts = vec![];
     for s in &starts {
@@ -602,7 +644,7 @@ pub fn build(kernel: &[u8], b: &Bundle, progress: &(dyn Fn(usize, usize) + Sync)
     let mut jobs = vec![];
     for (i, s) in starts.iter().enumerate() {
         for (k, s) in s.iter().enumerate() {
-            jobs.push((Ctx { img: &images[i].1, env: &env, funcs: Funcs { own: Some(&own[i]), all: &all, known: None }, cache, fill, fuel, exact: b.features & EXACT != 0, flags: rep.flags.is_some(), seen: None, apart: 0 }, s, t0 + FIXED + firsts[i] + k as u32));
+            jobs.push((Ctx { img: &images[i].1, env: &env, funcs: Funcs { own: Some(&own[i]), all: &all, known: known[i].as_ref() }, cache, fill, fuel, exact: b.features & EXACT != 0, flags: rep.flags.is_some(), seen: None, apart: 0 }, s, t0 + FIXED + firsts[i] + k as u32));
         }
     }
     let total = jobs.len();
@@ -718,10 +760,12 @@ pub fn build(kernel: &[u8], b: &Bundle, progress: &(dyn Fn(usize, usize) + Sync)
         text(&mut man, &f.path);
         let image = images.binary_search_by_key(&i, |x| x.0).ok();
         word(&mut man, match &f.kind {
+            Kind::File(_) if partial.contains_key(&i) && image.is_some() => 5,
             Kind::File(_) if image.is_some() => 3,
             Kind::File(_) => 0,
             Kind::Dir => 1,
             Kind::Link(_) => 2,
+            Kind::Far { .. } if image.is_some() => 6,
             Kind::Far { .. } => 4,
         });
         word(&mut man, f.mode & 0o7777);
@@ -815,6 +859,20 @@ pub fn build(kernel: &[u8], b: &Bundle, progress: &(dyn Fn(usize, usize) + Sync)
     Ok((m.finish(), rep))
 }
 
+/// The function to translate for an address. `ways`: other entry points. PLT entries are functions as
+/// well as entry points of the whole PLT; callers pass `rdi` in a way that only the former expect.
+fn holder(starts: &[Start], ways: &HashMap<u32, usize>, pc: u32) -> Option<usize> {
+    let n = starts.partition_point(|s| s.pc <= pc).checked_sub(1);
+    n.filter(|&n| starts[n].pc == pc).or_else(|| ways.get(&pc).copied()).or(n)
+}
+
+/// Leaves each entry point to the function that starts there. Otherwise the first PLT entry would serve
+/// all others when they are absent, and expect their arguments in the wrong place.
+fn apart(starts: &mut [Start]) {
+    let all: Vec<u32> = starts.iter().map(|s| s.pc).collect();
+    starts.iter_mut().for_each(|s| s.roots.retain(|r| all.binary_search(r).is_err()));
+}
+
 /// Run-time translation: generated code, or files that weren't there before. Large files are translated
 /// piecemeal.
 pub struct Late {
@@ -875,7 +933,7 @@ impl Late {
         self.im.fde_at(self.starts[i].pc).map_or(next, |f| f.end.min(next))
     }
     pub(crate) fn at(&self, pc: u32) -> Option<usize> {
-        self.ways.get(&pc).copied().or_else(|| self.starts.partition_point(|s| s.pc <= pc).checked_sub(1))
+        holder(&self.starts, &self.ways, pc)
     }
     pub fn again(&mut self) {
         self.done.fill(false);
@@ -888,7 +946,7 @@ impl Late {
     pub fn more(&mut self, pc: u32, at: [u32; 3], table: u32) -> More {
         let Some(first) = self.at(pc).filter(|&i| !self.done[i]) else { return More::Nothing };
         let mut which = vec![];
-        if self.whole {
+        if self.whole && unsafe { PIECE } != 0 {
             which.extend(0..self.starts.len());
         } else if self.groups[first] != 0 {
             which.extend((0..self.starts.len()).filter(|&i| self.groups[i] == self.groups[first] && !self.done[i]));
@@ -995,7 +1053,10 @@ impl Late {
         self.again
     }
     fn make(&mut self, which: &[usize], at: [u32; 3], table: u32) -> More {
-        let starts: Vec<Start> = which.iter().map(|&i| self.starts[i].clone()).collect();
+        let mut starts: Vec<Start> = which.iter().map(|&i| self.starts[i].clone()).collect();
+        if unsafe { PIECE } == 0 {
+            starts.iter_mut().for_each(|s| s.roots.retain(|r| !self.known.contains_key(r)));
+        }
         let sigs = starts.iter().map(|s| self.known[&s.pc]).collect();
         let mut links = BTreeMap::new();
         for &idx in which {

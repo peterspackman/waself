@@ -77,6 +77,8 @@ pub struct Header {
     pub pie: bool,
     pub lo: u64,
     pub hi: u64,
+    /// What the load address must be a multiple of.
+    pub align: u64,
 }
 
 pub fn is_elf(b: &[u8]) -> bool {
@@ -105,15 +107,19 @@ pub fn header(b: &[u8]) -> Result<Header, String> {
     if t != 2 && t != 3 {
         return Err("not an executable or shared library".into());
     }
-    let (mut lo, mut hi) = (u64::MAX, 0);
+    let (mut lo, mut hi, mut align) = (u64::MAX, 0, 4096);
     for p in phdrs(b).filter(|p| p.typ == 1) {
+        align = align.max(p.align);
         lo = lo.min(p.vaddr & !4095);
         hi = hi.max(p.vaddr + p.memsz);
     }
     if hi == 0 {
         return Err("nothing to load in this ELF file".into());
     }
-    Ok(Header { pie: t == 3, lo, hi })
+    if !align.is_power_of_two() || align > 1 << 30 {
+        align = 4096;
+    }
+    Ok(Header { pie: t == 3, lo, hi, align })
 }
 
 struct Ph {
@@ -123,6 +129,7 @@ struct Ph {
     vaddr: u64,
     filesz: u64,
     memsz: u64,
+    align: u64,
 }
 
 fn phdrs(b: &[u8]) -> impl Iterator<Item = Ph> + '_ {
@@ -136,6 +143,7 @@ fn phdrs(b: &[u8]) -> impl Iterator<Item = Ph> + '_ {
             vaddr: u64_(b, p + 16),
             filesz: u64_(b, p + 32),
             memsz: u64_(b, p + 40),
+            align: u64_(b, p + 48),
         }
     })
 }

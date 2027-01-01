@@ -2459,6 +2459,10 @@ pub(crate) fn scalar_f64_mask(
     };
     for b in blocks {
         for ins in &b.ins {
+            // Writes them all, without naming any.
+            if ins.mnemonic() == M::Vzeroall {
+                return 0;
+            }
             let (regs, wide) = vec_regs(ins);
             if regs == 0 {
                 continue;

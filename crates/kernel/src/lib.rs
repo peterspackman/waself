@@ -20,7 +20,7 @@ mod wide;
 mod x87;
 
 use cpu::*;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::{Rc, Weak};
 use sys::*;
 use task::*;
@@ -307,24 +307,28 @@ fn boot(hosted: bool) {
         let (kind, mode) = (r.u32(), r.u32());
         let mtime = r.u32();
         let n = match kind {
-            0 | 3 => {
+            0 | 3 | 5 => {
                 let (off, len) = (r.u32(), r.u32());
                 inode(Kind::File(RefCell::new(Data::Rom { off, len })), mode)
             }
             1 => inode(Kind::Dir(Default::default()), mode),
             // Held or known by the host.
-            4 => {
+            4 | 6 => {
                 let (id, len) = (r.u32(), r.u32());
                 inode(Kind::File(RefCell::new(Data::Away(crate::away::Away::new(crate::away::held(id), 0, len)))), mode)
             }
             _ => inode(Kind::Link(r.bytes().to_vec()), 0o777),
         };
         n.mtime.set(mtime as u64 * 1_000_000_000);
-        if kind == 3 {
+        if kind == 3 || kind >= 5 {
             let (lo, bias, entry, table) = (r.u32(), r.u32(), r.u32(), r.u32());
             let list = (r.u32(), r.u32());
-            let im = code::Image { path: path.clone(), lo, bias, entry, table, list, index: OnceCell::new(), layout: OnceCell::new(), late: Default::default(), open: Default::default() };
+            let im = code::Image { path: path.clone(), lo, bias, entry, table, list, index: OnceCell::new(), layout: OnceCell::new(), late: Default::default(), open: Cell::new(if kind >= 5 { code::PARTIAL } else { 0 }) };
             n.images.borrow_mut().push(Rc::new(im));
+            if bias != 0 {
+                let (lo, hi) = exec::info(&n, bias).0;
+                k.mem.homes.insert(lo, hi);
+            }
         }
         vfs::place(&path, n);
     }
@@ -748,6 +752,38 @@ fn boot_as(hosted: bool) {
 pub extern "C" fn run() -> u32 {
     schedule()
 }
+/// Between calls of `run`, memory is the whole state, but for code that came at run time: before it is
+/// copied. The copy is for an instance of the same module.
+#[no_mangle]
+pub extern "C" fn freeze() {
+    code::only_built();
+    k().mem.scrub();
+    mm::scrub_kernel();
+    wasi::stop_clock();
+}
+/// Which parts of the packed files the copy can still ask for: pairs of offset and length.
+#[no_mangle]
+pub unsafe extern "C" fn packed(out: *mut u32) {
+    let mut v = vec![];
+    code::every_node(&mut |n| {
+        if let vfs::Kind::File(d) = &n.kind {
+            // Programs and libraries that are loaded and translated as a whole aren't read again.
+            let whole = n.images.borrow().iter().any(|i| i.open.get() == 0);
+            if let (vfs::Data::Rom { off, len }, false) = (&*d.borrow(), whole) {
+                v.push((*off, *len));
+            }
+        }
+        v.extend(n.images.borrow().iter().map(|i| i.list));
+    });
+    v.sort();
+    v.dedup();
+    hand(v.iter().flat_map(|x| [x.0.to_le_bytes(), x.1.to_le_bytes()]).flatten().collect(), out);
+}
+/// Once the copy is in place, instead of `init`.
+#[no_mangle]
+pub extern "C" fn thaw() {
+    wasi::start_clock();
+}
 /// What the program was converted with: see `Bundle::features`.
 #[no_mangle]
 pub extern "C" fn features() -> u32 {
@@ -1007,7 +1043,7 @@ pub extern "C" fn missing(out: *mut u32) {
         (r[1], r[2]) = (s, v.end);
         if let Some((n, off)) = &v.file {
             if let (Some(bias), vfs::Kind::File(d)) = (exec::bias_of(n, s, *off), &n.kind) {
-                let open = n.images.borrow().iter().find(|i| i.bias == bias).map(|i| i.open.get());
+                let open = n.images.borrow().iter().find(|i| i.bias == bias).map(|i| i.open.get()).filter(|&o| o != code::PARTIAL);
                 if let Some(o) = open {
                     if o > 0 {
                         (r[5], r[6]) = (bias, o);

@@ -123,9 +123,9 @@ pub fn apart(bundle: &mut Bundle, mut no: u32, to: &Path, quiet: bool) -> Result
     // Every program that isn't static opens the locale.
     const ALWAYS: &[u8] = b"/usr/lib/locale/";
     let need = waself_lift::link::first(bundle);
-    let files: Vec<_> = bundle.files.iter_mut().enumerate().filter(|(i, f)| !need.contains(i) && !f.path.starts_with(ALWAYS) && matches!(&f.kind, Kind::File(b) if b.len() >= LEAST)).map(|x| x.1).collect();
+    let files: Vec<_> = bundle.files.iter_mut().enumerate().filter(|(i, f)| !need.contains(i) && !f.path.starts_with(ALWAYS) && matches!(&f.kind, Kind::File(b) if b.len() >= LEAST)).collect();
     let packed: Vec<Vec<Vec<u8>>> = {
-        let all: Vec<&[u8]> = files.iter().map(|f| if let Kind::File(b) = &f.kind { &b[..] } else { &[] }).collect();
+        let all: Vec<&[u8]> = files.iter().map(|(_, f)| if let Kind::File(b) = &f.kind { &b[..] } else { &[] }).collect();
         let jobs: Vec<&[u8]> = all.iter().flat_map(|b| b.chunks(PIECE)).collect();
         let (next, done) = (AtomicUsize::new(0), std::sync::Mutex::new(vec![vec![]; jobs.len()]));
         std::thread::scope(|s| {
@@ -144,7 +144,7 @@ pub fn apart(bundle: &mut Bundle, mut no: u32, to: &Path, quiet: bool) -> Result
     let failed = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     std::fs::create_dir_all(to).map_err(|e| failed(to, e))?;
     let (mut out, mut sum, mut small) = (vec![], 0, 0);
-    for (f, l) in files.into_iter().zip(packed) {
+    for ((i, f), l) in files.into_iter().zip(packed) {
         let Kind::File(b) = &f.kind else { unreachable!() };
         // Pages must not get files of another build.
         let mut hash = std::hash::DefaultHasher::new();
@@ -152,15 +152,30 @@ pub fn apart(bundle: &mut Bundle, mut no: u32, to: &Path, quiet: bool) -> Result
         let own = String::from_utf8_lossy(f.path.rsplit(|&c| c == b'/').next().unwrap()).into_owned();
         let own: String = own.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
         let name = format!("{own}-{:08x}", hash.finish() as u32);
-        let p = to.join(&name);
-        std::fs::write(&p, l.concat()).map_err(|e| failed(&p, e))?;
+        // Some hosts only take files up to 25 MB.
+        let (mut cuts, mut part) = (vec![0], 0);
+        for (i, p) in l.iter().enumerate() {
+            if part + p.len() > 20 << 20 {
+                cuts.push(i);
+                part = 0;
+            }
+            part += p.len();
+        }
+        for (k, &from) in cuts.iter().enumerate() {
+            let p = to.join(if k == 0 { name.clone() } else { format!("{name}.{k}") });
+            std::fs::write(&p, l[from..cuts.get(k + 1).copied().unwrap_or(l.len())].concat()).map_err(|e| failed(&p, e))?;
+        }
         let sizes: Vec<String> = l.iter().map(|p| p.len().to_string()).collect();
-        out.push(format!("{{\"name\":{},\"size\":{},\"piece\":{PIECE},\"packed\":[{}]}}", json(&format!("{}/{name}", to.file_name().unwrap().to_string_lossy())), b.len(), sizes.join(",")));
+        out.push(format!("{{\"name\":{},\"size\":{},\"piece\":{PIECE},\"cuts\":{cuts:?},\"packed\":[{}]}}", json(&format!("{}/{name}", to.file_name().unwrap().to_string_lossy())), b.len(), sizes.join(",")));
         sum += b.len();
         small += l.iter().map(Vec::len).sum::<usize>();
         // Later programs may not get the address of one that can only be there.
         let end = elf::header(b).ok().filter(|h| elf::is_elf(b) && !h.pie).map_or(0, |h| h.hi as u32);
-        f.kind = Kind::Far { no, len: b.len() as u32, end };
+        let len = b.len() as u32;
+        let Kind::File(b) = std::mem::replace(&mut f.kind, Kind::Far { no, len, end }) else { unreachable!() };
+        if elf::is_elf(&b) && bundle.used.contains_key(&waself_lift::link::file_key(&b)) {
+            bundle.away.insert(i, b);
+        }
         no += 1;
     }
     if !quiet {

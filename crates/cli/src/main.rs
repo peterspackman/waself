@@ -39,6 +39,8 @@ The first program is the one that starts; the others can be started by it.
       --far PROGRAM    a static program that the page gets in parts, as it runs, from files next to
                        the output
       --ran NAME=FILE  what of it ran once: with that name, the page gets this at once
+      --used FILE      with --lazy, translate what an earlier run needed ahead of time. WASELF_RECORD=FILE
+                       writes this file when a program runs with web/node.js
       --split          files that the first program doesn't need go into a directory named like the
                        output, and the page gets them when they are used; needs --lazy
       --avx            offer AVX2 and FMA to programs that ask
@@ -75,10 +77,11 @@ struct Options {
     split: bool,
     runs: Vec<(String, PathBuf)>,
     list: Option<PathBuf>,
+    used: Vec<PathBuf>,
 }
 
 fn options(mut a: std::vec::IntoIter<String>) -> Result<Options, String> {
-    let mut o = Options { programs: vec![], out: None, add: vec![], env: vec![], cwd: None, args: vec![], front: None, features: 0, everything: false, small: false, chimera: false, base64: false, quiet: false, names: false, map: false, title: None, fetch: vec![], keep: None, far: vec![], split: false, runs: vec![], list: None };
+    let mut o = Options { programs: vec![], out: None, add: vec![], env: vec![], cwd: None, args: vec![], front: None, features: 0, everything: false, small: false, chimera: false, base64: false, quiet: false, names: false, map: false, title: None, fetch: vec![], keep: None, far: vec![], split: false, runs: vec![], list: None, used: vec![] };
     while let Some(x) = a.next() {
         let mut value = || a.next().ok_or(format!("{x} needs a value"));
         match &x[..] {
@@ -99,6 +102,7 @@ fn options(mut a: std::vec::IntoIter<String>) -> Result<Options, String> {
                 o.far.push(v);
             }
             "--split" => o.split = true,
+            "--used" => o.used.push(value()?.into()),
             "--ran" => {
                 let v = value()?;
                 let (a, b) = v.split_once('=').ok_or(format!("--ran {v}: no `=`"))?;
@@ -147,7 +151,7 @@ fn options(mut a: std::vec::IntoIter<String>) -> Result<Options, String> {
 }
 
 fn run(mut args: Vec<String>) -> Result<i32, String> {
-    let takes = ["-a", "--add", "-e", "--env", "-C", "--cwd", "-p", "--program", "--title", "--fetch", "--keep", "--far", "--ran", "--habits", "--front", "--list", "--root"];
+    let takes = ["-a", "--add", "-e", "--env", "-C", "--cwd", "-p", "--program", "--title", "--fetch", "--keep", "--far", "--ran", "--habits", "--front", "--list", "--root", "--used"];
     let mut n = 0;
     while n < args.len() && args[n].starts_with('-') {
         n += if takes.contains(&&args[n][..]) { 2 } else { 1 };
@@ -302,7 +306,7 @@ fn collect(o: &Options) -> Result<Bundle, String> {
         let abs = std::path::absolute(from).map_err(|e| e.to_string())?;
         if from == to {
             if pack::host(&abs).is_dir() {
-                p.tree(&abs, &["__pycache__"])?;
+                p.tree(&abs, &[])?;
             } else {
                 p.same(&abs)?;
             }
@@ -347,7 +351,22 @@ fn collect(o: &Options) -> Result<Bundle, String> {
         everything: o.everything,
         names: o.names,
         features: o.features,
+        used: used(&o.used)?, away: Default::default(),
     })
+}
+
+/// Files that WASELF_RECORD made: a line for each file with its `file_key`, then addresses.
+fn used(l: &[PathBuf]) -> Result<waself_lift::map::HashMap<(u32, u32), Vec<u32>>, String> {
+    let mut out = waself_lift::map::HashMap::default();
+    for f in l {
+        let bad = || format!("{}: not a recording", f.display());
+        for line in std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?.lines().filter(|l| !l.is_empty()) {
+            let n = line.split(' ').map(|x| x.parse().map_err(|_| bad())).collect::<Result<Vec<u32>, _>>()?;
+            let [len, hash, at @ ..] = &n[..] else { return Err(bad()) };
+            out.entry((*len, *hash)).or_insert_with(Vec::new).extend(at);
+        }
+    }
+    Ok(out)
 }
 
 fn convert(o: &Options) -> Result<(), String> {

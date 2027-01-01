@@ -304,7 +304,7 @@ pub unsafe extern "C" fn convert(p: *mut u8, n: u32) -> *const u32 {
         })
         .collect();
     drop(r);
-    let b = Bundle { files, program, args, env, cwd, replace_args: true, everything: false, names: false, features };
+    let b = Bundle { files, program, args, env, cwd, replace_args: true, everything: false, names: false, features, used: Default::default(), away: Default::default() };
     match link::build(&kernel, &b, &|i, n| progress(i as u32, n as u32)) {
         Ok((m, rep)) => {
             give(0, m);

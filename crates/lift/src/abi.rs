@@ -115,6 +115,9 @@ fn touched(f: &mut InstructionInfoFactory, i: &Instruction) -> (u64, u64, u64) {
     if matches!(i.mnemonic(), Mnemonic::Vzeroupper | Mnemonic::Vzeroall) {
         any |= UPPER;
     }
+    if i.mnemonic() == Mnemonic::Vzeroall {
+        any |= 0xffff << 16;
+    }
     (read, full, any)
 }
 

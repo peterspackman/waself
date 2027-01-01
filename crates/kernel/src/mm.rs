@@ -50,6 +50,9 @@ unsafe impl Allocator for Grow {
     fn alloc(&self, size: usize) -> (*mut u8, usize, u32) {
         const NONE: (*mut u8, usize, u32) = (std::ptr::null_mut(), 0, 0);
         unsafe {
+            if FULL {
+                return NONE;
+            }
             let more = size.max(1 << 20).next_multiple_of(65536) as u32;
             if let Some(a) = LOW.checked_sub(more).filter(|&a| a >= HIGH) {
                 LOW = a;
@@ -114,6 +117,34 @@ unsafe impl std::alloc::GlobalAlloc for Alloc {
     }
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
         HEAP.calloc(l.size(), l.align())
+    }
+}
+/// No more memory for the kernel.
+static mut FULL: bool = false;
+/// Clears what is free in the kernel's memory, by taking all of it for a moment.
+pub fn scrub_kernel() {
+    let mut first: *mut *mut u8 = std::ptr::null_mut();
+    unsafe {
+        FULL = true;
+        // Each block has the address of the previous one and its size in front.
+        let mut n = 1 << 30;
+        while n >= 64 {
+            let p = HEAP.malloc(n, 8) as *mut *mut u8;
+            if p.is_null() {
+                n /= 2;
+                continue;
+            }
+            std::ptr::write_bytes(p as *mut u8, 0, n);
+            (*p, *p.add(1)) = (first as *mut u8, n as *mut u8);
+            first = p;
+        }
+        while !first.is_null() {
+            let (next, n) = (*first as *mut *mut u8, *first.add(1) as usize);
+            (*first, *first.add(1)) = (std::ptr::null_mut(), std::ptr::null_mut());
+            HEAP.free(first as *mut u8, n, 8);
+            first = next;
+        }
+        FULL = false;
     }
 }
 fn own() -> &'static [(u32, u32)] {
@@ -312,6 +343,16 @@ impl Memory {
     fn zero(&mut self, a: u32, b: u32) {
         for (s, e) in cut(&mut self.used, a, b, |v| *v, |_, _, _, e| e) {
             unsafe { slice(s, e) }.fill(0);
+        }
+    }
+
+    /// Clears what no program has.
+    pub fn scrub(&mut self) {
+        let used: Vec<(u32, u32)> = self.used.iter().map(|(&a, &b)| (a, b)).collect();
+        for (a, b) in used {
+            for (s, e, _) in self.owners(a, b).into_iter().filter(|o| o.2.is_none()) {
+                self.zero(s, e);
+            }
         }
     }
 

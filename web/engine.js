@@ -110,30 +110,34 @@ class Kept {
   read(from, n) { return this.bytes.subarray(from, from + n); }
 }
 
-// A file on a server, compressed in pieces: { name, size, piece, packed: sizes }. `tr` is a translator, to
+// A file on a server, compressed in pieces: { name, size, piece, packed: sizes, cuts: the first piece in
+// each of the files NAME, NAME.1, ... }. `tr` is a translator, to
 // unpack with. `load(name)` fetches a file, `now(name)` synchronously.
 class Whole {
   constructor(about, tr, load, now) {
-    Object.assign(this, about, { tr, load, now, bytes: null });
+    Object.assign(this, about, { tr, load, now, bytes: [], coming: false });
     let at = 0;
-    this.starts = this.packed.map(n => (at += n) - n);
+    this.starts = this.packed.map((n, i) => { if (this.cuts.includes(i)) at = 0; return (at += n) - n; });
   }
   // Fetches it before it is needed.
   async ahead() {
-    if (this.bytes) return;
-    this.coming = true;
-    try {
-      const b = await this.load(this.name, true);
-      this.bytes ||= b;
-    } finally { this.coming = false; }
+    for (let k = 0; k < this.cuts.length; k++) {
+      if (this.bytes[k]) continue;
+      this.coming = true;
+      try {
+        const b = await this.load(this.file(k), true);
+        this.bytes[k] ||= b;
+      } finally { this.coming = false; }
+    }
   }
+  file(k) { return this.name + (k ? '.' + k : ''); }
   part(i) {
     const { recent } = Whole, at = recent.findIndex(r => r.of === this && r.i === i);
     let r = recent.splice(at, at < 0 ? 0 : 1)[0];
     if (!r) {
       // Not the same address as a request that cannot go on while this one waits.
-      this.bytes ||= this.now(this.name + (this.coming ? '?now' : ''));
-      const u = this.tr.call('unpack', [this.bytes.subarray(this.starts[i], this.starts[i] + this.packed[i])]);
+      const k = this.cuts.findLastIndex(c => c <= i), all = this.bytes[k] ||= this.now(this.file(k) + (this.coming ? '?now' : ''));
+      const u = this.tr.call('unpack', [all.subarray(this.starts[i], this.starts[i] + this.packed[i])]);
       const b = u && this.tr.bytes(u[0], u[1]);
       if (!b || b.length !== Math.min(this.piece, this.size - i * this.piece)) throw new Error(`${this.name} is damaged`);
       r = { of: this, i, b };
@@ -158,10 +162,19 @@ class Whole {
 // Unpacked pieces, newest first.
 Whole.recent = [];
 
+// As `file_key` in crates/lift/src/link.rs.
+const fileKey = b => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < Math.min(b.length, 65536); i++) h = Math.imul(h ^ b[i], 0x01000193);
+  return b.length + ' ' + (h >>> 0);
+};
+
 class Machine {
   // module: WebAssembly.Module. translator(): promise of another. fetch: URL replacements.
   // display(bytes): a frame. write(fd, bytes), exit(status), optionally flush(), and wasi: more WASI
   // functions. disk: files from save(), with what they need of its `kept`.
+  // used: { files: new Map(), at: [] } records which functions are translated at run time.
+  // late({ pc, bytes, lift, compile }): a module made from code in memory, and the milliseconds it took.
   constructor(o) {
     this.o = o;
     Object.assign(this, { args: [], env: [], rows: 24, cols: 80, tty: true, stack: 600000 }, o);
@@ -285,6 +298,7 @@ class Machine {
     const i = await WebAssembly.instantiate(this.module, this.imports());
     this.x = i.exports;
     if (this.attached) this.attached(i);
+    if (this.frozen) return this.thaw(this.frozen);
     this.x.init(this.tty ? 1 : 0, this.stack);
     this.x.resize(this.rows, this.cols);
     this.scratch = (this.x.alloc(64) >>> 0);
@@ -298,6 +312,35 @@ class Machine {
     // files: [{ name, data, mode, time }]; stdin: { text } or { file }, else the terminal.
     if (!old) for (const f of this.files || []) this.put(f);
     if (this.stdin) this.redirect(this.stdin);
+    this.ready = true;
+    this.waiting.splice(0).forEach(b => this.input(b));
+    this.step();
+  }
+
+  // The state of a program that waits, for `frozen` of a machine with the same module; this one can't go
+  // on. A list of [address, bytes], without empty pages.
+  freeze() {
+    this.x.freeze();
+    this.over = true;
+    const all = new BigUint64Array(this.x.memory.buffer), N = 8192, parts = [];
+    for (let a = 0, from = -1; a <= all.length; a += N) {
+      let some = false;
+      for (let i = a; i < a + N && i < all.length && !some; i++) some = all[i] !== 0n;
+      if (some && from < 0) from = a;
+      if (!some && from >= 0) parts.push([from * 8, this.u8.subarray(from * 8, a * 8)]), from = -1;
+    }
+    return { size: all.length * 8, scratch: this.scratch, parts };
+  }
+  thaw({ size, scratch, parts }) {
+    const m = this.x.memory;
+    if (size > m.buffer.byteLength) m.grow((size - m.buffer.byteLength) / 65536);
+    for (const [a, b] of parts) this.u8.set(b, a);
+    this.scratch = scratch;
+    this.disk = this.job = this.frozen = null;
+    this.x.thaw();
+    this.x.resize(this.rows, this.cols);
+    if (this.online !== false) this.x.online();
+    this.connections = new Map();
     this.ready = true;
     this.waiting.splice(0).forEach(b => this.input(b));
     this.step();
@@ -553,6 +596,7 @@ class Machine {
     const t = this.tr || (this.tr = await loadTranslator(await this.translator()));
     t.exact(x.features() & 16);
     if (this.training) t.call('tune', [], 0), this.training(pc);
+    if (this.used) t.call('tune', [], 0), (len || open) && this.used.at.push([bias, pc - bias]);
     const table = x.__indirect_function_table, began = performance.now();
     const rest = [pc, ...['CPU', 'CACHE', 'FUEL'].map(n => x[n].value), table.length];
     let r = null, code, far = null, memory = false;
@@ -584,6 +628,7 @@ class Machine {
     } else if (len) {
       code = kept ? this.kept.get(kept).read(off, len) : this.u8.slice(file, file + len);
       if (!kept) x.free(file, len);
+      if (this.used) this.used.files.set(bias, fileKey(code));
       r = t.call('late', [code], 1, bias, ...rest);
     } else if (open) {
       far = this.far.get(open);
@@ -604,7 +649,8 @@ class Machine {
     }
     if (!r) return x.translated(0, 0, 0, 0);
     const lifted = performance.now();
-    const module = await WebAssembly.compile(t.bytes(r[0], r[1]));
+    const made = t.bytes(r[0], r[1]), module = await WebAssembly.compile(made);
+    if (memory && this.late) this.late({ pc, bytes: made, lift: lifted - began, compile: performance.now() - lifted });
     const list = t.bytes(r[2], r[3]), first = table.length;
     if (far && !memory) far.made.push({ module, list, first, count: r[4] });
     table.grow(r[4]);

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Converts programs and compares what they do with what they do on this computer.
 
-  tests/run.py [--stress] [--lazy] [--speed] [NAME...]
+  tests/run.py [--stress] [--lazy] [--used] [--speed] [NAME...]
 
 Each program is run natively and as wasm; output and exit status must be the same. With --stress, the
 wasm is interrupted wherever that is possible; with --lazy, all but the first program is translated
-while it runs. --speed measures instead; run it on an idle computer.
+while it runs; --used is --lazy with a recording of an earlier run. --speed measures instead; run it on an idle computer.
 fuzz.py compares single instructions, browser.mjs drives pages.
 """
 import concurrent.futures, os, shutil, subprocess, sys, tempfile
@@ -14,9 +14,10 @@ here = os.path.dirname(os.path.abspath(__file__))
 tool = os.path.join(here, '../target/release/waself')
 flags = [a for a in sys.argv[1:] if a.startswith('--')]
 names = [a for a in sys.argv[1:] if not a.startswith('--')]
-assert set(flags) <= {'--stress', '--speed', '--lazy'}, __doc__
+assert set(flags) <= {'--stress', '--speed', '--lazy', '--used'}, __doc__
 stress = ['--stress'] if '--stress' in flags else []
-lazy = ['--lazy'] if '--lazy' in flags else []
+used = '--used' in flags
+lazy = ['--lazy'] if used or '--lazy' in flags else []
 source = lambda n: os.path.join(here, 'programs', n)
 
 PYTHON = '''import hashlib, json, re, decimal
@@ -80,6 +81,7 @@ TESTS = {
     'python-modules': (None, ['python3'], ['-c', MODULES]),
     'bash': (None, ['bash', 'sort', 'tr'], ['-c', SHELL]),
 }
+TESTS['frozen'] = None
 if shutil.which('go'):
     TESTS['go'] = (['sh', '-c', 'CGO_ENABLED=0 go build -o "$3" "$0"', source('nil.go')], [], [])
 
@@ -108,7 +110,33 @@ def special(n):
     return (['--avx'] if n.endswith('avx') else []) + (['--exact'] if n.startswith('rounding') else [])
 
 
+WAITS = '''import hashlib, sys, threading, time
+t = time.monotonic(); d = {i: i * i for i in range(50000)}; go = threading.Event()
+h = threading.Thread(target=lambda: (go.wait(), print("woke", flush=True))); h.start()
+print("ready", flush=True)
+for l in sys.stdin: print(l.strip(), sum(d.values()), hashlib.md5(l.encode()).hexdigest(), 0 < time.monotonic() - t < 60, flush=True)
+go.set(); h.join(); sys.exit(3)'''
+
+
+def frozen(d):
+    """The state is saved when the program first waits for input, and two runs go on from it."""
+    path = os.path.dirname(shutil.which('node')) + ':/usr/local/bin:/usr/bin:/bin'
+    run = lambda *e: ['env', f'PATH={path}', *e, tool, 'run', '--lazy', 'python3', '-c', WAITS]
+    say = lambda cmd: subprocess.run(cmd, input=b'one\ntwo\n', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=100)
+    want = say(['python3', '-c', WAITS])
+    p = subprocess.Popen(run(f'WASELF_FREEZE={d}/state'), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    first = p.stdout.read()
+    if p.wait(100) != 0:
+        return f'not saved: {first}'
+    for _ in range(2):
+        got = say(run(f'WASELF_THAW={d}/state'))
+        if (first + got.stdout, got.returncode) != (want.stdout, want.returncode):
+            return f'{want.stdout} {want.returncode}\n    {first + got.stdout} {got.returncode}'
+
+
 def test(d, n):
+    if n == 'frozen':
+        return frozen(d)
     compiler, programs, args = TESTS[n]
     program = build(d, n, compiler, programs, stress + special(n))
     os.mkdir(f'{d}/{n}.dir')
@@ -119,6 +147,10 @@ def test(d, n):
         path = os.path.dirname(shutil.which('node')) + ':/usr/local/bin:/usr/bin:/bin'
         run = lambda d, n, args: ['env', f'PATH={path}', tool, 'run', *options, program, *args]
     at = lambda dir: [a.replace('{dir}', dir) if a == '{dir}' else a for a in args]
+    if used:
+        record = f'{d}/{n}.used'
+        call(['env', f'PATH={path}', f'WASELF_RECORD={record}', tool, 'run', *options, program, *at('/tmp')])
+        options += ['--used', record] if os.path.exists(record) else []
     want, got = call([program, *at(f'{d}/{n}.dir')]), call(run(d, n, at('/tmp')))
     if (want.stdout, want.returncode) == (got.stdout, got.returncode):
         return None

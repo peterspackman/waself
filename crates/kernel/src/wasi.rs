@@ -92,10 +92,22 @@ fn ok(e: u32) -> Res<()> {
     }
 }
 
+/// What to add to the host's monotonic clock: it goes on from where a snapshot was taken.
+static mut SHIFT: u64 = 0;
+static mut STOPPED: u64 = 0;
 pub fn now(clock: u32) -> u64 {
     let mut t = 0;
     unsafe { clock_time_get(clock, 1000, &mut t) };
-    t
+    if clock == 1 { t.wrapping_add(unsafe { SHIFT }) } else { t }
+}
+pub fn stop_clock() {
+    unsafe { STOPPED = now(1) };
+}
+pub fn start_clock() {
+    unsafe {
+        SHIFT = 0;
+        SHIFT = STOPPED.wrapping_sub(now(1));
+    }
 }
 pub fn random(b: &mut [u8]) {
     for c in b.chunks_mut(65536) {

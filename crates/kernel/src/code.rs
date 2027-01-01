@@ -15,13 +15,17 @@ pub struct Image {
     pub table: u32,
     pub list: (u32, u32),
     pub index: OnceCell<Vec<Entry>>,
-    /// Entries translated at run time.
-    pub late: RefCell<Vec<Entry>>,
-    /// The translator's handle for the rest of the file, if any.
+    /// Entries translated at run time: lists sorted by `pc`, newest last, each less than half as long
+    /// as the one before. So adding many small ones doesn't copy everything each time.
+    pub late: RefCell<Vec<Vec<Entry>>>,
+    /// The translator's handle for the rest of the file, if any, or `PARTIAL`.
     pub open: Cell<u32>,
     /// Executable segments: address, file offset, length.
     pub layout: OnceCell<Vec<(u32, u32, u32)>>,
 }
+
+/// Only some functions were translated in advance, and the translator doesn't have the file yet.
+pub const PARTIAL: u32 = u32::MAX;
 
 #[derive(Clone, Copy)]
 pub struct Entry {
@@ -62,41 +66,45 @@ impl Image {
             crate::rom(b.as_mut_ptr() as u32, self.list.0, self.list.1);
             decode(&b)
         });
-        search(v, pc).map(|e| Entry { func: self.table + e.func, ..e }).or_else(|| search(&self.late.borrow(), pc))
+        search(v, pc).map(|e| Entry { func: self.table + e.func, ..e }).or_else(|| self.late.borrow().iter().rev().find_map(|l| search(l, pc)))
     }
-    /// Newer translations replace older ones. Both `self.late` and `v` are sorted by `pc`.
-    pub fn add(&self, v: Vec<Entry>) {
+    /// Newer translations replace older ones. `v` is sorted by `pc`.
+    pub fn add(&self, mut v: Vec<Entry>) {
         if v.is_empty() {
             return;
         }
-        let mut l = self.late.borrow_mut();
-        if l.is_empty() {
-            *l = v;
-            return;
+        let mut late = self.late.borrow_mut();
+        while let Some(l) = late.pop_if(|l| l.len() / 2 <= v.len()) {
+            v = merge(&l, &v);
         }
-        let mut out = Vec::with_capacity(l.len() + v.len());
-        let (mut i, mut j) = (0, 0);
-        while i < v.len() && j < l.len() {
-            match v[i].pc.cmp(&l[j].pc) {
-                std::cmp::Ordering::Less => {
-                    out.push(v[i]);
-                    i += 1;
-                }
-                std::cmp::Ordering::Equal => {
-                    out.push(v[i]);
-                    i += 1;
-                    j += 1;
-                }
-                std::cmp::Ordering::Greater => {
-                    out.push(l[j]);
-                    j += 1;
-                }
+        late.push(v);
+    }
+}
+
+/// Entries of `v` replace those of `l`.
+fn merge(l: &[Entry], v: &[Entry]) -> Vec<Entry> {
+    let mut out = Vec::with_capacity(l.len() + v.len());
+    let (mut i, mut j) = (0, 0);
+    while i < v.len() && j < l.len() {
+        match v[i].pc.cmp(&l[j].pc) {
+            std::cmp::Ordering::Less => {
+                out.push(v[i]);
+                i += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                out.push(v[i]);
+                i += 1;
+                j += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                out.push(l[j]);
+                j += 1;
             }
         }
-        out.extend_from_slice(&v[i..]);
-        out.extend_from_slice(&l[j..]);
-        *l = out;
     }
+    out.extend_from_slice(&v[i..]);
+    out.extend_from_slice(&l[j..]);
+    out
 }
 
 fn search(v: &[Entry], pc: u32) -> Option<Entry> {
@@ -190,6 +198,38 @@ impl Image {
     fn segs(&self) -> &[(u32, u32, u32)] {
         self.layout.get_or_init(|| crate::exec::exec_segments(self))
     }
+}
+
+/// Files in the tree, and mapped or open ones that were deleted.
+pub fn every_node(f: &mut dyn FnMut(&crate::vfs::Node)) {
+    let k = k();
+    for t in &k.tasks {
+        let p = t.proc.borrow();
+        p.mm.borrow().vmas.values().filter_map(|v| v.file.as_ref()).for_each(|x| f(&x.0));
+        p.files.borrow().iter().flatten().filter_map(|x| x.0.node.as_ref()).for_each(&mut *f);
+    }
+    let mut work = vec![k.root.clone()];
+    while let Some(n) = work.pop() {
+        f(&n);
+        if let crate::vfs::Kind::Dir(d) = &n.kind {
+            work.extend(d.borrow().values().cloned());
+        }
+    }
+}
+/// Forgets what was translated at run time.
+pub fn only_built() {
+    k().late.clear();
+    every_node(&mut |n| {
+        let mut l = n.images.borrow_mut();
+        l.retain(|i| i.table != 0);
+        for i in l.iter() {
+            i.late.borrow_mut().clear();
+            if i.open.get() != 0 {
+                i.open.set(PARTIAL);
+            }
+        }
+    });
+    forget();
 }
 
 /// The target of calls to untranslated addresses.

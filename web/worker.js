@@ -143,7 +143,7 @@ function host(post) {
     }
     out = [];
     held += b.length;
-    if (held > 1 << 18) machine.hold(true);
+    if (held > 1 << 18) machine?.hold(true);
     post({ out: b });
   };
 
@@ -182,6 +182,106 @@ function host(post) {
         post({ notice: `Files are no longer being saved: ${e && e.message || e}` });
       });
     }, pause);
+  };
+  // ---- pages that start from a snapshot: `state` has size, scratch, parts ([address, length]), and the
+  // files with the pieces of the program and then of memory: see `Machine.freeze`.
+  let arrived = null;
+  const fetched = async (f, told) => {
+    for (let n = 0; ; n++) {
+      try {
+        const r = await fetch(new URL(f.name, options.base));
+        if (!r.ok) throw new Error(`${f.name}: ${r.status}`);
+        const b = new Uint8Array(f.packed.reduce((a, b) => a + b, 0)), from = r.body.getReader();
+        let at = 0;
+        for (;;) {
+          const { done, value } = await from.read();
+          if (done) break;
+          if (at + value.length > b.length) throw new Error(`${f.name} is damaged`);
+          b.set(value, at);
+          told(at += value.length);
+        }
+        if (at !== b.length) throw new Error(`${f.name} is incomplete`);
+        return b;
+      } catch (e) {
+        if (n === 2) throw e;
+        await new Promise(r => setTimeout(r, 500 << n));
+      }
+    }
+  };
+  // Workers that unpack. `piece(i, bytes)` is called for each.
+  const unpacked = async piece => {
+    const { files, program, piece: size } = options.state, t = await tools();
+    const source = `const DEC = new TextDecoder(), ENC = new TextEncoder();\nconst habits = () => ${habits()};\n${loadTranslator}\nlet t; onmessage = async ({ data: { module, i, b } }) => { try { t ||= await loadTranslator(module); const r = t.call('unpack', [b]); if (!r) throw new Error('a part of the program is damaged'); const o = t.bytes(r[0], r[1]); postMessage({ i, o }, [o.buffer]); } catch (e) { postMessage({ error: e.message }); } };`;
+    const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+    const todo = [], idle = [], all = [];
+    const count = files.reduce((n, f) => n + f.packed.length, 0);
+    let left = count, yes, no;
+    const end = new Promise((a, b) => { yes = a; no = b; });
+    end.catch(() => {});
+    const go = () => {
+      while (todo.length && idle.length) {
+        const { i, b } = todo.shift();
+        idle.pop().postMessage({ module: t, i, b }, [b.buffer]);
+      }
+    };
+    for (let k = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1)); k--;) {
+      const w = new Worker(url);
+      w.onerror = e => no(new Error(e.message || 'cannot unpack'));
+      w.onmessage = ({ data }) => {
+        if (data.error) return no(new Error(data.error));
+        try { piece(data.i, data.o); } catch (e) { return no(e); }
+        post({ unpacked: (count - --left) / count });
+        idle.push(w);
+        if (left) go(); else yes();
+      };
+      all.push(w);
+      idle.push(w);
+    }
+    let first = 0;
+    const jobs = files.map(async (f, k) => {
+      const from = first;
+      first += f.packed.length;
+      const b = await arrived[k];
+      let at = 0;
+      f.packed.forEach((n, i) => todo.push({ i: from + i, b: b.slice(at, at += n) }));
+      todo.sort((a, b) => a.i - b.i);
+      go();
+    });
+    Promise.all(jobs).catch(no);
+    try { await end; } finally {
+      all.forEach(w => w.terminate());
+      URL.revokeObjectURL(url);
+    }
+  };
+  const frozen = async () => {
+    const { files, size, scratch, parts, program, piece, total } = options.state, blocks = [];
+    if (!arrived) {
+      const had = files.map(() => 0), sum = files.reduce((n, f) => n + f.packed.reduce((a, b) => a + b, 0), 0);
+      arrived = files.map((f, k) => fetched(f, n => { had[k] = n; post({ got: had.reduce((a, b) => a + b, 0), of: sum }); }));
+      arrived.forEach(p => p.catch(() => {}));
+    }
+    // The program is compiled while the rest is unpacked.
+    const code = module ? 0 : Math.ceil(program / piece);
+    let wait = code, compiled = null;
+    const own = code && new Uint8Array(program);
+    await unpacked((i, b) => {
+      if (b.length !== Math.min(piece, total - i * piece)) throw new Error('a part of the program is damaged');
+      if (i * piece + b.length > program) blocks[i] = b;
+      if (i >= code) return;
+      own.set(b.subarray(0, Math.min(b.length, program - i * piece)), i * piece);
+      if (!--wait) (compiled = WebAssembly.compile(own)).catch(() => {});
+    });
+    if (compiled) module = await compiled;
+    const list = [];
+    let at = program;
+    for (let [a, n] of parts) {
+      while (n) {
+        const i = Math.floor(at / piece), from = at - i * piece, k = Math.min(n, piece - from);
+        list.push([a, blocks[i].subarray(from, from + k)]);
+        [a, n, at] = [a + k, n - k, at + k];
+      }
+    }
+    return { size, scratch, parts: list };
   };
   // Programs that come in parts, shared by all machines, with the translator that knows them.
   let far = null;
@@ -231,14 +331,16 @@ function host(post) {
   const ahead = async () => {
     for (const f of far.whole) await f.ahead();
   };
-  const run = disk => {
+  const run = async disk => {
     saved = 0;
     knownChanges = -1;
+    const state = options.state && await frozen();
     machine = new Machine({
-      ...options, env: [zone(), ...visit ? ['WASELF_VISIT=' + visit] : []], module, flush,
+      ...options, ...state && { frozen: state }, env: [zone(), ...visit ? ['WASELF_VISIT=' + visit] : []], module, flush,
       translator: tools,
       write(fd, b) { out.push(b); },
       display(b) { post({ frame: b }); },
+      ...options.watchCode && { late(module) { post({ module }); } },
       idle() { files(); save(); },
       ...disk && { disk },
       kept: new Map([...disk ? disk.kept : [], ...far ? far.kept : []]), tr: far && far.tr,
@@ -250,7 +352,8 @@ function host(post) {
       },
     });
     held = 0;
-    return machine.start();
+    await machine.start();
+    if (state) post({ started: true });
   };
 
   return async m => {
@@ -262,6 +365,7 @@ function host(post) {
         trBytes = bytes.slice(trAt);
         // Compressed, or a plain module followed by the translator.
         if (options.small) module = await make();
+        else if (options.state) ;
         else if (options.parts) module = await compile(unpack(bytes, options.parts, 0, true));
         else {
           module = await WebAssembly.compile(bytes.subarray(0, options.size));
@@ -281,12 +385,13 @@ function host(post) {
         options.apart ||= [];
         if (options.far.length + options.apart.length) far = await parts();
         post({ ready: true });
-        if (options.apart.length) setTimeout(() => ahead().catch(() => {}), 2000);
+        if (options.apart.length && !options.state) setTimeout(() => ahead().catch(() => {}), 2000);
         await run(disk && { ...disk, foreign: disk.build !== options.build, later: true });
       } else if (m.again) {
         // Files stay when a program is restarted.
         let disk = null;
-        if (machine) {
+        if (machine && options.state) { machine.stop(); machine = null; }
+        else if (machine) {
           try { disk = { ...machine.save(), kept: machine.kept, later: true }; } catch { /* it broke; then those from the start */ }
           machine.stop();
         }
@@ -320,7 +425,7 @@ function host(post) {
         if (machine) machine.resize(m.size.rows, m.size.cols);
       } else if (m.shown) {
         held -= m.shown;
-        if (held < 1 << 17) machine.hold(false);
+        if (held < 1 << 17) machine?.hold(false);
       }
     } catch (e) {
       post({ failed: String(e && e.message || e) });
