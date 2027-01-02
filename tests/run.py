@@ -57,6 +57,7 @@ TESTS = {
     'rounding': (['gcc', '-O2', source('rounding.c'), '-lm'], [], []),
     'rounding-static': (['gcc', '-O2', '-static', source('rounding.c'), '-lm'], [], []),
     'by-hand': (['gcc', '-O2', source('byhand.c')], [], []),
+    'own-plt': (['sh', '-c', 'gcc -O2 -shared -fPIC -DLIB -o "$3.so" "$0" && gcc -O2 -o "$3" "$0" "$3.so"', source('own.c')], [], []),
     'tail-calls': (['gcc', '-O2', source('tails.c')], [], []),
     'exceptions': (['g++', '-std=c++20', '-O2', source('exc.cpp')], [], []),
     'exceptions-static': (['g++', '-std=c++20', '-O2', '-static', source('exc.cpp')], [], []),

@@ -128,6 +128,11 @@ pub fn stub(im: &Image, pc: u32) -> Option<u32> {
 pub fn is_stub(im: &Image, pc: u32) -> bool {
     linkage(im, pc).is_some_and(|i| i.op0_kind() == OpKind::Memory && i.is_ip_rel_memory_operand())
 }
+/// The function of this file that a call or jump through a slot leads to, unless another file replaces it.
+fn local(im: &Image, i: &Instruction) -> Option<u32> {
+    let i = if i.is_call_near() { linkage(im, i.near_branch64() as u32)? } else { *i };
+    (i.op0_kind() == OpKind::Memory && i.is_ip_rel_memory_operand()).then(|| im.odd_slots.get(&(i.memory_displacement64() as u32)).copied())?.filter(|&t| t != 0)
+}
 fn linkage(im: &Image, pc: u32) -> Option<Instruction> {
     let mut d = Decoder::with_ip(64, im.at(pc), pc as u64, DecoderOptions::NONE);
     let mut i = d.decode();
@@ -149,12 +154,13 @@ pub fn by_hand(im: &Image, pc: u32) -> bool {
     !im.fdes.is_empty() && im.fde_at(pc).is_none()
 }
 /// Whether a call follows the C ABI, so that caller-saved registers are dead after it: calls through
-/// pointers and to other files. Within a file, compilers may use what they know about a callee.
+/// pointers and to other files. Within a file, also through the PLT, compilers may use what they know
+/// about a callee.
 pub fn plain(im: &Image, before: Option<&Instruction>, call: &Instruction) -> bool {
     let from = |i: &Instruction| {
-        // Profiling hooks preserve all registers.
+        // Profiling hooks preserve all registers, and MKL's compiler knew what its functions preserve.
         let slot = i.memory_displacement64() as u32;
-        !im.hook_slots.contains(&slot)
+        !im.odd_slots.contains_key(&slot)
     };
     if im.strict {
         return false;
@@ -244,7 +250,11 @@ pub fn signatures(im: &Image, starts: &[Start]) -> Vec<Sig> {
     let mut callers: Vec<Vec<u32>> = vec![vec![]; starts.len()];
     for (k, x) in v.iter_mut().enumerate() {
         for b in &mut x.blocks {
-            if let End::Call(t) | End::Tail(t) = &mut b.1 {
+            if let End::Own(t) = b.1 {
+                b.1 = at.get(&t).map_or(End::Odd, |&g| End::Own(g as u32));
+            } else if let End::OwnTail(t) = b.1 {
+                b.1 = at.get(&t).map_or(End::Table, |&g| End::OwnTail(g as u32));
+            } else if let End::Call(t) | End::Tail(t) = &mut b.1 {
                 match at.get(t) {
                     Some(&g) => {
                         *t = g as u32;
@@ -261,7 +271,7 @@ pub fn signatures(im: &Image, starts: &[Start]) -> Vec<Sig> {
         let mut changed = false;
         for (k, x) in v.iter().enumerate() {
             let now = returns[k] || x.blocks.iter().any(|b| match b.1 {
-                End::Return | End::Table | End::Odd => true,
+                End::Return | End::Table | End::OwnTail(_) | End::Odd => true,
                 End::Tail(g) => returns[g as usize],
                 _ => false,
             });
@@ -318,6 +328,8 @@ pub fn signatures(im: &Image, starts: &[Start]) -> Vec<Sig> {
                 End::Syscall => SYSCALL | later,
                 End::Return => gives | spare,
                 End::Table => FAR.reads | later,
+                End::Own(_) => FAR.reads | later & !RESULTS,
+                End::OwnTail(_) => FAR.reads | gives | spare | later,
                 // What is read after a C ABI call comes from its results.
                 End::Away => FAR.reads,
                 End::Odd => ALL,
@@ -332,9 +344,13 @@ pub fn signatures(im: &Image, starts: &[Start]) -> Vec<Sig> {
                     End::Call(g) if !returns[g as usize] => return 0,
                     End::Call(g) => out[g as usize].needs | later & !out[g as usize].writes,
                     End::Tail(g) => out[g as usize].needs | gives | later,
+                    End::Own(g) => later & !RESULTS & !out[g as usize].writes,
+                    End::OwnTail(_) => gives | later,
                     End::Syscall => later & !RAX,
                     End::Return => gives,
-                    End::Away | End::Odd => 0,
+                    End::Away => 0,
+                    // Perhaps a return: `push rax; call f; add rsp, 8; ret`.
+                    End::Odd => gives,
                 })
             })
         };
@@ -356,11 +372,11 @@ pub fn signatures(im: &Image, starts: &[Start]) -> Vec<Sig> {
         };
         for (b, n) in x.blocks.iter().zip(&x.next) {
             let (g, gv, sp) = match b.1 {
-                End::Call(g) => {
+                End::Call(g) | End::Own(g) => {
                     let after = |v: &[u64]| n.each().fold(0, |a, s| a | v[s]);
                     (g, after(if x.hand { &read } else { sure }), after(&read) & RCX)
                 }
-                End::Tail(g) => (g, gives, spare),
+                End::Tail(g) | End::OwnTail(g) => (g, gives, spare),
                 _ => continue,
             };
             let s = &mut out[g as usize];
@@ -399,6 +415,9 @@ enum End {
     /// By address at first, then by index.
     Call(u32),
     Tail(u32),
+    /// The same through the PLT, where another file may replace the function.
+    Own(u32),
+    OwnTail(u32),
     Syscall,
     Return,
     /// A jump through a table, to blocks that nothing else leads to.
@@ -521,7 +540,7 @@ fn sig(im: &Image, starts: &HashSet<u32>, next_pc: Option<u32>, s: &Start, f: &m
                 FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch | FlowControl::Call if t != 0 => {
                     let falls = i.flow_control() != FlowControl::UnconditionalBranch;
                     if i.is_call_near() {
-                        end(if plain(im, None, &i) { End::Away } else { End::Call(t) }, true, 0);
+                        end(if plain(im, None, &i) { End::Away } else { local(im, &i).map_or(End::Call(t), End::Own) }, true, 0);
                     } else if !starts.contains(&t) && !ranges.iter().any(|r| t >= r.0 && t < r.1) {
                         match im.fde_at(t).filter(|f| !starts.contains(&f.start)) {
                             Some(f) => {
@@ -548,7 +567,8 @@ fn sig(im: &Image, starts: &HashSet<u32>, next_pc: Option<u32>, s: &Start, f: &m
                             end(End::Odd, false, 0);
                             breaks |= KEPT;
                         }
-                        FlowControl::IndirectBranch => end(End::Table, false, 0),
+                        FlowControl::IndirectBranch => end(local(im, &i).map_or(End::Table, End::OwnTail), false, 0),
+                        FlowControl::IndirectCall if local(im, &i).is_some() => end(End::Own(local(im, &i).unwrap()), true, 0),
                         FlowControl::IndirectCall => end(if !i.is_ip_rel_memory_operand() && by_hand(im, pc) { End::Odd } else { End::Away }, true, 0),
                         _ if i.mnemonic() == Mnemonic::Syscall => end(End::Syscall, true, 0),
                         _ => end(End::Away, false, 0),

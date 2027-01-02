@@ -54,8 +54,9 @@ pub struct Image {
     pub exports: HashMap<String, (u32, bool)>,
     /// Relocated words with the address of a function.
     pub slots: Vec<(u32, String)>,
-    /// Subset of `slots` for profiling hooks (`mcount`/`fentry`), which preserve registers.
-    pub hook_slots: Vec<u32>,
+    /// Subset of `slots` where calls may not follow the C ABI: functions of this file, and profiling hooks
+    /// (`mcount`/`fentry`), which preserve registers. With the function, or 0.
+    pub odd_slots: HashMap<u32, u32>,
     /// Functions of other files that data points to.
     pub wanted: Vec<String>,
     pub expected: HashMap<u32, u32>,
@@ -178,7 +179,7 @@ impl Image {
             soname: String::new(),
             exports: HashMap::default(),
             slots: vec![],
-            hook_slots: vec![],
+            odd_slots: HashMap::default(),
             expected: HashMap::default(),
             strict: false,
             nulls: true,
@@ -257,7 +258,7 @@ impl Image {
             soname: String::new(),
             exports: HashMap::default(),
             slots: vec![],
-            hook_slots: vec![],
+            odd_slots: HashMap::default(),
             expected: HashMap::default(),
             strict: false,
             nulls: true,
@@ -336,7 +337,7 @@ impl Image {
             soname: String::new(),
             exports: HashMap::default(),
             slots: vec![],
-            hook_slots: vec![],
+            odd_slots: HashMap::default(),
             expected: HashMap::default(),
             strict: true,
             nulls: true,
@@ -463,9 +464,12 @@ impl Image {
                     }
                     if let (6 | 7, Some(st), Some(sy)) = (i as u32, ptr(5), ptr(6)) {
                         let slot = self.base.wrapping_add(o as u32);
-                        let name = self.cstr(st + self.u32(sy + 24 * (i >> 32) as u32).unwrap_or(0));
-                        if name.contains("mcount") || name.contains("fentry") {
-                            self.hook_slots.push(slot);
+                        let sym = sy + 24 * (i >> 32) as u32;
+                        let name = self.cstr(st + self.u32(sym).unwrap_or(0));
+                        // The section is 0 for symbols of other files.
+                        let own = self.u32(sym + 4).is_some_and(|v| v >> 16 != 0).then(|| self.base.wrapping_add(self.u32(sym + 8).unwrap_or(0)));
+                        if own.is_some() || name.contains("mcount") || name.contains("fentry") {
+                            self.odd_slots.insert(slot, own.unwrap_or(0));
                         }
                         self.slots.push((slot, name));
                     }
@@ -473,6 +477,21 @@ impl Image {
                         // Before binding, the slot leads to the PLT's resolver.
                         if let Some(v) = self.u64(self.base.wrapping_add(o as u32)).filter(|&v| v != 0) {
                             self.pointers.push(self.base.wrapping_add(v as u32));
+                        }
+                    }
+                    // Hand-written functions may have no other trace.
+                    if let (1 | 6 | 7, Some(sy)) = (i as u32, ptr(6)) {
+                        let sym = sy + 24 * (i >> 32) as u32;
+                        if self.u32(sym + 4).is_some_and(|v| v >> 16 != 0 && matches!(v & 15, 0 | 2)) {
+                            self.pointers.push(self.base.wrapping_add(self.u32(sym + 8).unwrap_or(0)).wrapping_add(ad as u32));
+                        }
+                    }
+                    // Only known when the program runs. What the file has there may look like an address in
+                    // a large file, and this may be a table that code jumps through.
+                    if matches!(i as u32, 1 | 6) {
+                        let o = self.base.wrapping_add(o as u32).wrapping_sub(self.lo) as usize;
+                        if let Some(d) = self.mem.get_mut(o..o + 8) {
+                            d.fill(0);
                         }
                     }
                     if matches!(i as u32, 8 | 37) {
