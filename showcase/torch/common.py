@@ -26,5 +26,6 @@ sch = torch.optim.lr_scheduler.CosineAnnealingLR(o, 10); sch.step(); print(round
 d = torch.utils.data.DataLoader(torch.utils.data.TensorDataset(x, y), batch_size=3, shuffle=True); print([b[1].shape for b in d])
 import numpy as np; print(torch.from_numpy(np.arange(3.)), m.numpy().shape, np.linalg.norm(np.eye(3)))
 for c, v in ((nn.Conv2d(1, 2, 3), torch.randn(1, 1, 8, 8)), (nn.Conv2d(3, 8, 3, stride=2), torch.randn(1, 3, 16, 16)), (nn.Conv1d(2, 4, 3), torch.randn(1, 2, 9)), (nn.ConvTranspose2d(2, 1, 2), torch.randn(1, 2, 4, 4)), (nn.AvgPool2d(2), torch.randn(1, 2, 4, 4)), (nn.MultiheadAttention(8, 2), None), (nn.TransformerEncoderLayer(8, 2, 16), torch.randn(3, 1, 8))):
+    if v is not None: v.requires_grad_()
     r = c(*[torch.randn(3, 1, 8)] * 3)[0] if v is None else c(v)
     r.sum().backward(); print(type(c).__name__, r.shape)

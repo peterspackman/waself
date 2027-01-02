@@ -37,7 +37,7 @@ table { border-collapse: collapse; font-size: 14px; } td { padding: 2px 16px 2px
 <h2>LuaJIT</h2>
 <p>LuaJIT 2.1.1744318430 <a href="https://anaconda.org/conda-forge/luajit">from conda-forge</a>, <a href="licenses/luajit.txt">MIT</a>. <a href="https://github.com/LuaJIT/LuaJIT">Source</a>, <a href="https://github.com/conda-forge/luajit-feedstock">build recipe</a>.</p>
 <h2>PyTorch</h2>
-<p>PyTorch 2.15.0, Python and what they need, from conda-forge: <a href="torch/licenses.html">packages and licenses</a>.</p>
+<p>PyTorch 2.16.0 from pytorch.org, Python and what they need: <a href="torch/licenses.html">packages and licenses</a>.</p>
 <h2>Ubuntu packages</h2>
 <p>License texts: <a href="licenses/GPL-2.txt">GPL-2</a>, <a href="licenses/GPL-3.txt">GPL-3</a>, <a href="licenses/LGPL-2.1.txt">LGPL-2.1</a>, <a href="licenses/LGPL-3.txt">LGPL-3</a>.</p>
 <table>

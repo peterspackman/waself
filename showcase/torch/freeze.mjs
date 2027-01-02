@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { inflateRawSync, deflateRawSync } from 'node:zlib';
 
 const [, , page, root, out, ...args] = process.argv;
@@ -13,9 +13,11 @@ const config = JSON.parse(/<script id="config" type="application\/json">(.*?)<\/
 const from = html.indexOf('id="program">') + 13, to = html.indexOf('<', from), all = Buffer.alloc(to - from);
 for (let i = from, k = 0; i < to; i++) { const c = html.charCodeAt(i); all[k++] = c === 61 ? html.charCodeAt(++i) - 64 : c; }
 const sum = l => l.reduce((a, b) => a + b, 0);
+const raw = out + '.raw', about = out + '.json';
+// Another process runs the program, as that takes gigabytes, and leaves the state in files.
+if (process.env.PART) {
 let at = 0;
 const program = Buffer.concat(config.parts.map(n => inflateRawSync(all.subarray(at, at += n))));
-const trPacked = all.subarray(at, at + sum(config.translator));
 const translator = await WebAssembly.compile(Buffer.concat(config.translator.map(n => inflateRawSync(all.subarray(at, at += n)))));
 const get = n => new Uint8Array(fs.readFileSync(path.join(path.dirname(page), n)));
 const tr = await loadTranslator(translator), files = config.apart.map(a => new Whole(a, tr, async n => get(n), get));
@@ -46,10 +48,11 @@ while (count--) {
   if (!last || n > last[1] - last[0]) last = [q, q + n];
   p = q + n;
 }
-const rom = program.subarray(...last), old = Buffer.from(rom);
-rom.fill(0);
 // The rom is at the start of it.
-for (let i = 0; i < live.length; i += 2) old.copy(rom, live[i], live[i], live[i] + live[i + 1]);
+const rom = program.subarray(...last), used = Array.from({ length: live.length / 2 }, (_, i) => [live[2 * i], live[2 * i] + live[2 * i + 1]]).sort((a, b) => a[0] - b[0]);
+let free = 0;
+for (const [a, b] of used) { if (a > free) rom.fill(0, free, a); free = Math.max(free, b); }
+rom.fill(0, free);
 
 // Machine code isn't needed for what is translated, and the rest gets it from the files, if they are
 // apart. What no unwind information covers stays: it may be data.
@@ -58,51 +61,76 @@ const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDi
 const again = new Set(config.apart.map(a => path.basename(a.name).replace(/-[0-9a-f]{8}$/, '') + ' ' + a.size));
 for (const f of walk(root)) {
   if (!again.has(path.basename(f).replace(/[^A-Za-z0-9._-]/g, '_') + ' ' + fs.statSync(f).size)) continue;
-  const fd = fs.openSync(f), four = Buffer.alloc(4);
-  fs.readSync(fd, four, 0, 4, 0);
+  // In windows, as files are large.
+  const fd = fs.openSync(f), size = fs.fstatSync(fd).size, WINDOW = 4 << 20;
+  const reader = () => {
+    let b = Buffer.alloc(0), from = 0;
+    return (off, n) => {
+      if (off < from || off + n > from + b.length) {
+        b = Buffer.alloc(Math.min(Math.max(n, WINDOW), Math.max(0, size - off)));
+        from = off;
+        fs.readSync(fd, b, 0, b.length, off);
+      }
+      return b.subarray(off - from, off - from + n);
+    };
+  };
+  const [head, table, entry, text] = [reader(), reader(), reader(), reader()];
+  const erase = () => {
+    if (head(0, 4).toString('latin1') !== '\x7fELF') return;
+    const n64 = a => Number(head(a, 8).readBigUInt64LE()), n32 = a => head(a, 4).readUInt32LE(), n16 = a => head(a, 2).readUInt16LE(), ph = n64(32), segs = [];
+    for (let i = 0; i < n16(56); i++) { const a = ph + i * n16(54); segs.push({ type: n32(a), flags: n32(a + 4), off: n64(a + 8), addr: n64(a + 16), size: n64(a + 32) }); }
+    const code = segs.filter(s => s.type === 1 && s.flags & 1).sort((a, b) => b.size - a.size)[0], eh = segs.find(s => s.type === 0x6474e550);
+    if (!code || !eh || code.size < 8192) return;
+    const skip = Math.ceil(code.off / 4096) * 4096 - code.off + 4096 * Math.floor(code.size / 8192), pattern = text(code.off + skip, 256);
+    let pos = -1, base = -1;
+    while ((pos = memory.indexOf(pattern, pos + 1)) >= 0) if ((pos - skip - code.addr) % 4096 === 0) { base = pos - skip - code.addr; break; }
+    if (base < 0) return;
+    // .eh_frame_hdr: a table of functions, each with its entry in .eh_frame, where the length is.
+    const h = eh.off, kind = table(h, 12);
+    if (kind[1] !== 0x1b || kind[2] !== 3 || kind[3] !== 0x3b) return console.error('no table of functions in', f);
+    for (let i = 0, n = kind.readUInt32LE(8); i < n; i++) {
+      const t = table(h + 12 + 8 * i, 8), start = eh.addr + t.readInt32LE(0), fde = eh.off + t.readInt32LE(4), size = entry(fde + 12, 4).readUInt32LE();
+      if (start < code.addr || start + size > code.addr + code.size) continue;
+      if (memory.compare(text(start - code.addr + code.off, size), 0, size, base + start, base + start + size)) continue;
+      memory.fill(0, base + start, base + start + size);
+      dropped += size;
+    }
+  };
+  erase();
   fs.closeSync(fd);
-  if (four.toString('latin1') !== '\x7fELF') continue;
-  const b = fs.readFileSync(f), n64 = a => Number(b.readBigUInt64LE(a)), ph = n64(32), segs = [];
-  for (let i = 0; i < b.readUInt16LE(56); i++) { const a = ph + i * b.readUInt16LE(54); segs.push({ type: b.readUInt32LE(a), flags: b.readUInt32LE(a + 4), off: n64(a + 8), addr: n64(a + 16), size: n64(a + 32) }); }
-  const code = segs.filter(s => s.type === 1 && s.flags & 1).sort((a, b) => b.size - a.size)[0], eh = segs.find(s => s.type === 0x6474e550);
-  if (!code || !eh || code.size < 8192) continue;
-  const skip = Math.ceil(code.off / 4096) * 4096 - code.off + 4096 * Math.floor(code.size / 8192), pattern = b.subarray(code.off + skip, code.off + skip + 256);
-  let pos = -1, base = -1;
-  while ((pos = memory.indexOf(pattern, pos + 1)) >= 0) if ((pos - skip - code.addr) % 4096 === 0) { base = pos - skip - code.addr; break; }
-  if (base < 0) continue;
-  // .eh_frame_hdr: a table of functions, each with its entry in .eh_frame, where the length is.
-  const h = eh.off;
-  if (b[h + 1] !== 0x1b || b[h + 2] !== 3 || b[h + 3] !== 0x3b) { console.error('no table of functions in', f); continue; }
-  for (let i = 0, n = b.readUInt32LE(h + 8); i < n; i++) {
-    const start = eh.addr + b.readInt32LE(h + 12 + 8 * i), fde = eh.off + b.readInt32LE(h + 16 + 8 * i), size = b.readUInt32LE(fde + 12);
-    if (start < code.addr || start + size > code.addr + code.size) continue;
-    if (memory.compare(b, start - code.addr + code.off, start - code.addr + code.off + size, base + start, base + start + size)) continue;
-    memory.fill(0, base + start, base + start + size);
-    dropped += size;
-  }
 }
 
-// The pieces, with what comes with the program first: everything is needed before it goes on.
-const PIECE = 8 << 20, FILE = 20 << 20, blocks = [];
 const parts = [];
 for (let a = 0, run = -1; a <= memory.length; a += 4096) {
   const some = a < memory.length && !memory.subarray(a, a + 4096).equals(Buffer.alloc(4096));
   if (some && run < 0) run = a;
   if (!some && run >= 0) { parts.push([run, a - run]); run = -1; }
 }
-const whole = Buffer.concat([program, ...parts.map(([a, n]) => memory.subarray(a, a + n))]);
-for (let a = 0; a < whole.length; a += PIECE) blocks.push(whole.subarray(a, a + PIECE));
-const packed = new Array(blocks.length);
+const to = fs.openSync(raw, 'w');
+for (const b of [program, ...parts.map(([a, n]) => memory.subarray(a, a + n))]) for (let i = 0; i < b.length; i += 1 << 26) fs.writeSync(to, b.subarray(i, i + (1 << 26)));
+fs.closeSync(to);
+fs.writeFileSync(about, JSON.stringify({ size: state.size, scratch, program: program.length, parts, dropped }));
+process.exit();
+}
+execFileSync(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { env: { ...process.env, PART: '1' }, stdio: 'inherit' });
+const state = JSON.parse(fs.readFileSync(about)), { parts, dropped } = state, total = fs.statSync(raw).size, fd = fs.openSync(raw);
+// The pieces, with what comes with the program first: everything is needed before it goes on.
+const PIECE = 8 << 20, FILE = 20 << 20, count = Math.ceil(total / PIECE), trPacked = all.subarray(sum(config.parts), sum(config.parts) + sum(config.translator));
+const block = i => { const b = Buffer.alloc(Math.min(PIECE, total - i * PIECE)); fs.readSync(fd, b, 0, b.length, i * PIECE); return b; };
+const packed = new Array(count);
 let next = 0;
-await Promise.all(Array.from({ length: Math.min(8, os.cpus().length) }, async () => {
-  while (next < blocks.length) {
+await Promise.all(Array.from({ length: Math.min(8, os.availableParallelism()) }, async () => {
+  while (next < count) {
     const i = next++;
     packed[i] = await new Promise((yes, no) => {
-      const c = execFile('xz', ['--format=lzma', process.env.QUICK ? '-0' : '-9e', '-c'], { encoding: 'buffer', maxBuffer: 1 << 30 }, (e, o) => e ? no(e) : yes(o));
-      c.stdin.end(blocks[i]);
+      const c = execFile('xz', ['--format=lzma', `--lzma1=preset=${process.env.QUICK ? '0' : '9e'},dict=8MiB`, '-c'], { encoding: 'buffer', maxBuffer: 1 << 30 }, (e, o) => e ? no(e) : yes(o));
+      c.stdin.end(block(i));
     });
   }
 }));
+fs.closeSync(fd);
+fs.rmSync(raw);
+fs.rmSync(about);
 fs.mkdirSync(out, { recursive: true });
 const name = path.basename(page, '.html'), groups = [[]];
 for (const b of packed) {
@@ -113,7 +141,7 @@ let hash = 0xcbf29ce484222325n;
 for (const b of packed) for (let i = 0; i < b.length; i += 64) hash = (hash ^ BigInt(b[i])) * 0x100000001b3n & 0xffffffffffffffffn;
 const id = hash.toString(16).padStart(16, '0').slice(0, 8);
 config.state = {
-  size: state.size, scratch: state.scratch, program: program.length, parts, piece: PIECE, total: whole.length,
+  size: state.size, scratch: state.scratch, program: state.program, parts, piece: PIECE, total,
   files: groups.map((g, i) => ({ name: `state-${id}.${i}`, packed: g.map(b => b.length) })),
 };
 groups.forEach((g, i) => fs.writeFileSync(path.join(out, `state-${id}.${i}`), Buffer.concat(g)));
@@ -125,5 +153,5 @@ for (const a of config.apart) a.cuts.forEach((_, k) => {
   fs.mkdirSync(path.dirname(t), { recursive: true });
   fs.copyFileSync(path.join(path.dirname(page), n), t);
 });
-console.log(`program ${(program.length / 1e6).toFixed(1)} MB, memory ${(sum(parts.map(x => x[1])) / 1e6).toFixed(1)} MB without ${(dropped / 1e6).toFixed(1)} MB of machine code; packed ${groups.map(g => (sum(g.map(b => b.length)) / 1e6).toFixed(1)).join(' + ')} MB`);
+console.log(`program ${(state.program / 1e6).toFixed(1)} MB, memory ${(sum(parts.map(x => x[1])) / 1e6).toFixed(1)} MB without ${(dropped / 1e6).toFixed(1)} MB of machine code; packed ${groups.map(g => (sum(g.map(b => b.length)) / 1e6).toFixed(1)).join(' + ')} MB`);
 process.exit();

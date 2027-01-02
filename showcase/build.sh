@@ -13,8 +13,8 @@ showcase/ffmpeg/build.sh > /dev/null & b=$!
 MORE="--list $lists/conda" showcase/conda/build.sh > /dev/null & c=$!
 MORE="--list $lists/luajit" showcase/luajit/build.sh > /dev/null & d=$!
 wait $a; wait $b; wait $c; wait $d
-# Takes minutes, and needs a conda environment: see there.
-if [ -n "$TORCH" ]; then showcase/torch/build.sh; fi
+# Alone, as it takes up to 5 GB of memory.
+showcase/torch/build.sh > /dev/null
 cp showcase/index.html showcase/_headers demo/
 showcase/sources.sh "$lists"/*
 ls -l demo
